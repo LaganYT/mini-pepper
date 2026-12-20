@@ -146,6 +146,7 @@ class AppState: ObservableObject {
     private static let frontmostWindowContextEnabledDefaultsKey = "frontmostWindowContextEnabled"
     private static let postPasteLearningEnabledDefaultsKey = "postPasteLearningEnabled"
     private static let ignoreOtherSpeakersDefaultsKey = "ignoreOtherSpeakers"
+    private static let alwaysAllowedPasteApplicationsDefaultsKey = "alwaysAllowedPasteApplications"
     private static let archivedRecordingSampleRate = 16_000.0
     private static let speechAnalyzerReloadPollIntervalNanoseconds: UInt64 = 10_000_000
     // History shows one decimal place, so shorter recordings render as 0.0s noise.

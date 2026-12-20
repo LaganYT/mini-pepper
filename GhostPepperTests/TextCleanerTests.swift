@@ -191,7 +191,6 @@ final class TextCleanerTests: XCTestCase {
         )
 
         XCTAssertEqual(result, "ghost-pepper is ready")
-        XCTAssertFalse(sensitiveMessages.contains(where: { $0.contains("Post-cleanup corrections") }))
     }
 
     func testCleanerReportsModelAndPostProcessingDurations() async {

@@ -160,6 +160,7 @@ struct SettingsView: View {
     @State private var recognizedVoices: [RecognizedVoiceProfile] = []
     @State private var recognizedVoiceSpeakerProfilesByID: [UUID: [TranscriptionLabSpeakerProfile]] = [:]
     @State private var recognizedVoicesErrorMessage: String?
+    @StateObject private var dictationTestController: SettingsDictationTestController
     @StateObject private var transcriptionLabController: TranscriptionLabController
 
 
@@ -274,7 +275,7 @@ struct SettingsView: View {
                         HStack(spacing: 10) {
                             Image(systemName: section.systemImageName)
                                 .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(isSelected ? Color.blueFire : .secondary)
+                                .foregroundStyle(isSelected ? Color.blueFire : Color.secondary)
                                 .frame(width: 18)
                             Text(section.title)
                                 .font(.system(size: 13, weight: isSelected ? .semibold : .medium))

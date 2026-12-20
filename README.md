@@ -10,6 +10,8 @@ Hold a shortcut, speak, release. Everything runs on your Mac with no cloud APIs 
 
 macOS 14.0+ · Apple Silicon (M1+) · MIT License
 
+[Download latest release](https://github.com/LaganYT/mini-pepper/releases/latest)
+
 </div>
 
 ## What it does

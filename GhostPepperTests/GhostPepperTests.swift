@@ -80,27 +80,6 @@ private final class AppStateSpeechAnalyzerStub: SpeechAnalyzerTranscribing {
 }
 
 @MainActor
-private final class MeetingSpeechAnalyzerStub: SpeechAnalyzerTranscribing {
-    func transcribe(audioBuffer: [Float]) async throws -> String? {
-        "late audio"
-    }
-}
-
-private final class FakeMeetingAudioCapture: MeetingAudioCapturing {
-    var onAudioChunk: ((TaggedAudioChunk) -> Void)?
-    var onStop: (() -> Void)?
-
-    func start() async throws {}
-
-    func stop() async -> (micBuffer: [Float], systemBuffer: [Float]) {
-        onStop?()
-        return ([], [])
-    }
-
-    var elapsed: TimeInterval { 0 }
-}
-
-@MainActor
 private final class AsyncTestGate {
     private var isReleased = false
 
