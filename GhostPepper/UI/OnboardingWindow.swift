@@ -94,7 +94,7 @@ class OnboardingWindowController {
                 backing: .buffered,
                 defer: false
             )
-            window.title = "Ghost Pepper"
+            window.title = "MiniPepper"
             window.contentView = NSHostingView(rootView: onboardingView)
             window.center()
             window.level = .normal
@@ -124,10 +124,6 @@ struct OnboardingView: View {
     let onComplete: () async -> Void
     @State private var currentStep = 1
 
-    private var completionStep: Int {
-        GranolaImporter.isInstalled ? 5 : 4
-    }
-
     var body: some View {
         VStack {
             switch currentStep {
@@ -136,16 +132,8 @@ struct OnboardingView: View {
             case 2:
                 SetupStep(appState: appState, modelManager: appState.modelManager, onContinue: { currentStep = 3 })
             case 3:
-                TryItStep(appState: appState, onContinue: {
-                    currentStep = GranolaImporter.isInstalled ? 4 : completionStep
-                })
+                TryItStep(appState: appState, onContinue: { currentStep = 4 })
             case 4:
-                if GranolaImporter.isInstalled {
-                    GranolaOnboardingStep(onContinue: { currentStep = completionStep })
-                } else {
-                    DoneStep(onComplete: completeOnboarding)
-                }
-            case 5:
                 DoneStep(onComplete: completeOnboarding)
             default:
                 EmptyView()
@@ -176,10 +164,10 @@ struct WelcomeStep: View {
                 .frame(width: 128, height: 128)
                 .cornerRadius(24)
 
-            Text("Ghost Pepper")
+            Text("MiniPepper")
                 .font(.system(size: 28, weight: .bold))
 
-            Text("Sovereign personal intelligence\nfor your Mac")
+            Text("Private local voice-to-text\nfor your Mac")
                 .font(.title3)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -188,15 +176,15 @@ struct WelcomeStep: View {
                 HStack(spacing: 8) {
                     Image(systemName: "lock.shield.fill")
                         .foregroundStyle(.green)
-                    Text("All open-source models. Voice-to-text, meeting transcription, your second brain, and Q&A run under your control.")
+                    Text("All open-source models. Voice-to-text and smart cleanup run right on your Mac.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
 
                 HStack(spacing: 8) {
                     Image(systemName: "externaldrive.fill")
-                        .foregroundStyle(.orange)
-                    Text("No accounts required. Your notes, transcripts, and wiki stay on this Mac.")
+                        .foregroundStyle(Color.blueFire)
+                    Text("No accounts required. Your voice and transcripts stay on this Mac.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -218,7 +206,7 @@ struct WelcomeStep: View {
                     .padding(.vertical, 8)
             }
             .buttonStyle(.borderedProminent)
-            .tint(.orange)
+            .tint(.blueFire)
             .padding(.horizontal, 40)
             .padding(.bottom, 24)
         }
@@ -271,7 +259,7 @@ struct SetupStep: View {
             return "Ready for voice-to-text"
         }
 
-        return "Downloading the local models Ghost Pepper needs"
+        return "Downloading the local models MiniPepper needs"
     }
 
     private var modelRows: [RuntimeModelRow] {
@@ -283,7 +271,6 @@ struct SetupStep: View {
             cachedSpeechModelNames: modelManager.cachedModelNames,
             cleanupState: appState.textCleanupManager.state,
             selectedCleanupModelKind: appState.textCleanupManager.selectedCleanupModelKind,
-            selectedWikiModelKind: nil,
             cachedCleanupKinds: appState.textCleanupManager.cachedModelKinds
         )
     }
@@ -306,7 +293,7 @@ struct SetupStep: View {
                 .padding(.top, 24)
                 .padding(.bottom, 8)
 
-            Text("Grant permissions. Ghost Pepper chooses the local models.")
+            Text("Grant permissions. MiniPepper chooses the local models.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .padding(.bottom, 16)
@@ -324,7 +311,7 @@ struct SetupStep: View {
                             PermissionChecker.openMicrophoneSettings()
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(.orange)
+                        .tint(.blueFire)
                         .controlSize(.small)
                     } else if !micGranted {
                         Button("Grant") {
@@ -341,7 +328,7 @@ struct SetupStep: View {
                             }
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(.orange)
+                        .tint(.blueFire)
                         .controlSize(.small)
                     }
                 }
@@ -373,7 +360,7 @@ struct SetupStep: View {
                                     RoundedRectangle(cornerRadius: 3)
                                         .fill(Color(nsColor: .controlBackgroundColor))
                                     RoundedRectangle(cornerRadius: 3)
-                                        .fill(micLevel.level > 0.7 ? .red : micLevel.level > 0.3 ? .orange : .green)
+                                        .fill(micLevel.level > 0.7 ? .red : micLevel.level > 0.3 ? .blueFire : .green)
                                         .frame(width: geo.size.width * CGFloat(micLevel.level))
                                         .animation(.easeOut(duration: 0.08), value: micLevel.level)
                                 }
@@ -399,7 +386,7 @@ struct SetupStep: View {
                             PermissionChecker.openAccessibilitySettings()
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(.orange)
+                        .tint(.blueFire)
                         .controlSize(.small)
                     }
                 }
@@ -447,7 +434,7 @@ struct SetupStep: View {
                                 Task { await loadRequiredLocalModels() }
                             }
                             .buttonStyle(.borderedProminent)
-                            .tint(.orange)
+                            .tint(.blueFire)
                             .controlSize(.small)
                         }
                     }
@@ -474,23 +461,12 @@ struct SetupStep: View {
                         .padding(.vertical, 8)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.orange)
+                .tint(.blueFire)
                 .padding(.horizontal, 40)
                 .padding(.bottom, 24)
             } else {
-                Button(action: {
-                    let tweet = "hey @matthartman I'm trying out Ghost Pepper 🌶️ will let you know how I like it!"
-                    let encoded = tweet.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-                    if let url = URL(string: "https://twitter.com/intent/tweet?text=\(encoded)") {
-                        NSWorkspace.shared.open(url)
-                    }
-                }) {
-                    Text("📣 Tell Matt you're trying out Ghost Pepper!")
-                        .font(.callout)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.blue)
-                .padding(.bottom, 24)
+                Spacer()
+                    .frame(height: 16)
             }
         }
         .onAppear {
@@ -610,7 +586,7 @@ private struct OnboardingModelSummary: View {
                 OnboardingModelRow(label: "Cleanup", name: row.name, size: row.sizeDescription, status: row.status)
             }
 
-            Text("Ghost Pepper picks these during onboarding. Advanced model controls live in Settings.")
+            Text("MiniPepper picks these during onboarding. Advanced model controls live in Settings.")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
                 .padding(.top, 4)
@@ -888,7 +864,7 @@ struct TryItStep: View {
                         .padding(.vertical, 8)
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(.orange)
+                .tint(.blueFire)
             }
             .padding(.horizontal, 40)
             .padding(.bottom, 24)
@@ -912,78 +888,14 @@ struct KeyCap: View {
             .background(
                 RoundedRectangle(cornerRadius: 6)
                     .fill(highlighted
-                        ? (isActive ? Color.red : Color.orange)
+                        ? (isActive ? Color.red : Color.blueFire)
                         : Color(nsColor: .controlBackgroundColor))
             )
             .animation(.easeInOut(duration: 0.2), value: isActive)
     }
 }
 
-// MARK: - Step 4: Granola Import
-
-struct GranolaOnboardingStep: View {
-    let onContinue: () -> Void
-    @State private var showImporter = false
-
-    var body: some View {
-        VStack(spacing: 20) {
-            Spacer()
-
-            Image(systemName: "square.and.arrow.down")
-                .font(.system(size: 46))
-                .foregroundStyle(.orange)
-
-            Text("Bring in Granola")
-                .font(.system(size: 28, weight: .bold))
-
-            Text("Ghost Pepper found Granola on this Mac. Import your past meetings to seed the second brain you control.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 42)
-
-            VStack(alignment: .leading, spacing: 8) {
-                BulletPoint("Turn existing meeting notes into local markdown")
-                BulletPoint("Use them for wiki generation and private Q&A")
-                BulletPoint("Keep the archive on your machine")
-            }
-            .padding(.horizontal, 48)
-
-            Spacer()
-
-            Button(action: { showImporter = true }) {
-                Text("Import Granola Meetings")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(.orange)
-            .padding(.horizontal, 40)
-
-            Button("Skip for Now") {
-                onContinue()
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .padding(.bottom, 24)
-        }
-        .sheet(isPresented: $showImporter, onDismiss: onContinue) {
-            GranolaImportSheet()
-        }
-    }
-}
-
-private struct GranolaImportSheet: View {
-    @StateObject private var importer = GranolaImporter()
-    @StateObject private var meetingState = MeetingWindowState()
-
-    var body: some View {
-        GranolaImportView(importer: importer, state: meetingState)
-    }
-}
-
-// MARK: - Step 5: Done
+// MARK: - Step 4: Done
 
 struct DoneStep: View {
     let onComplete: () -> Void
@@ -1000,7 +912,7 @@ struct DoneStep: View {
             Text("You're All Set!")
                 .font(.system(size: 28, weight: .bold))
 
-            Text("Ghost Pepper lives in your menu bar")
+            Text("MiniPepper lives in your menu bar")
                 .font(.callout)
                 .foregroundStyle(.secondary)
 
@@ -1015,7 +927,7 @@ struct DoneStep: View {
                     .foregroundStyle(.secondary)
                 Image("MenuBarIcon")
                     .renderingMode(.template)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Color.blueFire)
                 Image(systemName: "wifi")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
@@ -1044,9 +956,7 @@ struct DoneStep: View {
                     .foregroundStyle(.secondary)
                 BulletPoint("Switch your microphone")
                 BulletPoint("Change your recording shortcuts")
-                BulletPoint("Record and transcribe meetings")
-                BulletPoint("Import meetings and build your second brain")
-                BulletPoint("Ask local questions over your archive")
+                BulletPoint("Tune cleanup models and history")
             }
             .padding(.horizontal, 40)
 
@@ -1062,14 +972,14 @@ struct DoneStep: View {
                         ProgressView()
                             .controlSize(.small)
                     }
-                    Text(isCompleting ? "Finishing Setup..." : "Start Using Ghost Pepper")
+                    Text(isCompleting ? "Finishing Setup..." : "Start Using MiniPepper")
                         .font(.headline)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
             }
             .buttonStyle(.borderedProminent)
-            .tint(.orange)
+            .tint(.blueFire)
             .disabled(isCompleting)
             .padding(.horizontal, 40)
             .padding(.bottom, 24)

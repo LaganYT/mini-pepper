@@ -1,6 +1,6 @@
 name: GhostPepper
 options:
-  bundleIdPrefix: com.github.matthartman
+  bundleIdPrefix: com.github.laganyt
   deploymentTarget:
     macOS: "14.0"
   xcodeVersion: "16.0"
@@ -36,7 +36,7 @@ targets:
         INFOPLIST_FILE: GhostPepper/Info.plist
         CODE_SIGN_ENTITLEMENTS: GhostPepper/GhostPepper.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        PRODUCT_BUNDLE_IDENTIFIER: com.github.matthartman.ghostpepper
+        PRODUCT_BUNDLE_IDENTIFIER: com.github.laganyt.minipepper
         ENABLE_APP_SANDBOX: NO
         CODE_SIGN_ALLOW_ENTITLEMENTS_MODIFICATION: YES
         ENABLE_HARDENED_RUNTIME: YES
@@ -74,20 +74,3 @@ targets:
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/GhostPepper.app/Contents/MacOS/GhostPepper"
         BUNDLE_LOADER: "$(TEST_HOST)"
         GENERATE_INFOPLIST_FILE: YES
-
-  CleanupModelProbe:
-    type: tool
-    platform: macOS
-    sources:
-      - CleanupModelProbe
-      - CleanupModelProbeSupport
-    dependencies:
-      - package: LLM.swift
-        product: LLM
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.github.matthartman.ghostpepper.cleanup-model-probe
-        GENERATE_INFOPLIST_FILE: YES
-        LD_RUNPATH_SEARCH_PATHS:
-          - "$(inherited)"
-          - "@executable_path/Frameworks"

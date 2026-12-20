@@ -3,6 +3,23 @@ import CryptoKit
 import Foundation
 import LLM
 
+enum CleanupModelProbeThinkingMode: Equatable {
+    case none
+    case suppressed
+    case enabled
+}
+
+struct CleanupModelProbeRawResult: Equatable {
+    let modelKind: LocalCleanupModelKind
+    let modelDisplayName: String
+    let rawOutput: String
+    let elapsed: TimeInterval
+}
+
+enum CleanupModelProbeError: Error, Equatable {
+    case modelUnavailable(LocalCleanupModelKind)
+}
+
 private extension CleanupModelProbeThinkingMode {
     var llmThinkingMode: ThinkingMode {
         switch self {
@@ -56,14 +73,11 @@ enum LocalCleanupModelKind: String, CaseIterable, Equatable, Identifiable {
     case qwen35_0_8b_q4_k_m
     case qwen35_2b_q4_k_m
     case qwen35_4b_q4_k_m
-    case deepseek_r1_qwen_7b_q4_k_m
-    case gemma4_12b_it_optiq_4bit_mlx
 
     var id: String { rawValue }
 
     static var fast: LocalCleanupModelKind { .qwen35_2b_q4_k_m }
     static var full: LocalCleanupModelKind { .qwen35_4b_q4_k_m }
-    static var wikiDefault: LocalCleanupModelKind { .qwen35_4b_q4_k_m }
 }
 
 enum CleanupModelRuntime: Equatable {
@@ -157,7 +171,6 @@ final class TextCleanupManager: ObservableObject, TextCleaningManaging {
         }
     }
 
-    var debugLogger: ((DebugLogCategory, String) -> Void)?
 
     private(set) var activeLLM: LLM?
     private(set) var activeLoadedModelKind: LocalCleanupModelKind?
@@ -198,46 +211,12 @@ final class TextCleanupManager: ObservableObject, TextCleaningManaging {
         recommendation: .full
     )
 
-    /// DeepSeek R1 Distill Qwen 7B — Qwen 2.5 7B base distilled from R1
-    /// reasoning traces. Stronger chain-of-thought for agent tool-use loops
-    /// than vanilla Qwen 4B. Always emits `<think>...</think>` blocks before
-    /// answers; the QwenToolCallParser strips those so they don't surface as
-    /// visible text. Cleanup-quality is unverified — primarily added for the
-    /// agent path.
-    static let deepseekR1Qwen7BModel = CleanupModelDescriptor(
-        kind: .deepseek_r1_qwen_7b_q4_k_m,
-        displayName: "DeepSeek R1 Distill Qwen 7B Q4_K_M",
-        sizeDescription: "~4.7 GB",
-        fileName: "DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf",
-        url: "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-7B-GGUF/resolve/361004151d4f4f6b446dc5e6d46fbf4422a80d5f/DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf",
-        expectedSHA256: "731ece8d06dc7eda6f6572997feb9ee1258db0784827e642909d9b565641937b",
-        expectedByteCount: 4_683_073_504,
-        maxTokenCount: 8192,
-        recommendation: nil
-    )
-
-    static let gemma4WikiModel = CleanupModelDescriptor(
-        kind: .gemma4_12b_it_optiq_4bit_mlx,
-        displayName: "Gemma 4 12B Instruct OptiQ 4-bit MLX (Wiki)",
-        sizeDescription: "~9 GB",
-        fileName: "mlx-community--gemma-4-12B-it-OptiQ-4bit",
-        url: "https://huggingface.co/mlx-community/gemma-4-12B-it-OptiQ-4bit",
-        expectedSHA256: "",
-        expectedByteCount: 0,
-        maxTokenCount: 16_384,
-        recommendation: nil,
-        runtime: .mlxRepository(repoID: "mlx-community/gemma-4-12B-it-OptiQ-4bit")
-    )
-
     static let cleanupModels = [
         compactModel,
         recommendedFastModel,
         recommendedFullModel,
-        deepseekR1Qwen7BModel,
-        gemma4WikiModel,
     ]
-    static let cleanupGenerationModels = cleanupModels.filter { $0.runtime == .gguf }
-    static let wikiGenerationModels = cleanupModels
+    static let cleanupGenerationModels = cleanupModels
     static let fastModel = recommendedFastModel
     static let fullModel = recommendedFullModel
 
@@ -367,10 +346,6 @@ final class TextCleanupManager: ObservableObject, TextCleaningManaging {
         await loadModel(kind: requestedModelKind)
 
         guard model(for: requestedModelKind) != nil else {
-            debugLogger?(
-                .cleanup,
-                "Skipped local cleanup because model \(requestedModelKind.rawValue) was not ready."
-            )
             throw CleanupBackendError.unavailable
         }
 
@@ -384,13 +359,6 @@ final class TextCleanupManager: ObservableObject, TextCleaningManaging {
             )
             let cleaned = result.rawOutput.trimmingCharacters(in: .whitespacesAndNewlines)
             if cleaned.isEmpty || cleaned == "..." {
-                debugLogger?(
-                    .cleanup,
-                    """
-                    Discarded local cleanup output from \(descriptor(for: requestedModelKind).displayName) because it was unusable:
-                    \(result.rawOutput)
-                    """
-                )
                 throw CleanupBackendError.unusableOutput(rawOutput: result.rawOutput)
             }
             return cleaned
@@ -402,10 +370,6 @@ final class TextCleanupManager: ObservableObject, TextCleaningManaging {
                 throw CleanupBackendError.unavailable
             }
         } catch {
-            debugLogger?(
-                .cleanup,
-                "Local cleanup probe failed before producing usable output: \(error.localizedDescription)"
-            )
             throw CleanupBackendError.unavailable
         }
     }
@@ -429,15 +393,11 @@ final class TextCleanupManager: ObservableObject, TextCleaningManaging {
 
         if case .mlxRepository = requestedDescriptor.runtime {
             throw CleanupBackendError.unsupportedRuntime(
-                "\(requestedDescriptor.displayName) is downloaded/selectable, but MLX inference is not wired into Ghost Pepper yet. Choose a GGUF model such as Qwen 3.5 4B, or wire the MLX provider next."
+                "\(requestedDescriptor.displayName) is downloaded/selectable, but MLX inference is not wired into MiniPepper yet. Choose a GGUF model such as Qwen 3.5 4B, or wire the MLX provider next."
             )
         }
 
         guard let llm = model(for: requestedModelKind) else {
-            debugLogger?(
-                .cleanup,
-                "Skipped local stream completion because model \(requestedModelKind.rawValue) was not ready."
-            )
             throw CleanupBackendError.unavailable
         }
 
@@ -509,10 +469,6 @@ final class TextCleanupManager: ObservableObject, TextCleaningManaging {
             }
 
             guard let llm = model(for: modelKind) else {
-                debugLogger?(
-                    .cleanup,
-                    "Skipped local cleanup probe because model \(modelKind) was not ready."
-                )
                 await probeExecutionGate.release()
                 throw CleanupModelProbeError.modelUnavailable(modelKind)
             }
@@ -550,10 +506,6 @@ final class TextCleanupManager: ObservableObject, TextCleaningManaging {
                     }
                 }
                 let elapsed = Date().timeIntervalSince(start)
-                debugLogger?(
-                    .cleanup,
-                    "Local cleanup finished in \(String(format: "%.2f", elapsed))s using \(descriptor(for: modelKind).displayName)."
-                )
                 await probeExecutionGate.release()
                 return CleanupModelProbeRawResult(
                     modelKind: modelKind,
@@ -563,10 +515,6 @@ final class TextCleanupManager: ObservableObject, TextCleaningManaging {
                 )
             } catch {
                 let elapsed = Date().timeIntervalSince(start)
-                debugLogger?(
-                    .cleanup,
-                    "Local cleanup failed after \(String(format: "%.2f", elapsed))s: \(error.localizedDescription)"
-                )
                 await probeExecutionGate.release()
                 throw error
             }
@@ -600,7 +548,6 @@ final class TextCleanupManager: ObservableObject, TextCleaningManaging {
             } catch {
                 self.errorMessage = "Failed to download cleanup model: \(error.localizedDescription)"
                 self.state = .error
-                debugLogger?(.model, self.errorMessage ?? "Failed to download cleanup model.")
                 return
             }
         }
@@ -638,11 +585,9 @@ final class TextCleanupManager: ObservableObject, TextCleaningManaging {
 
         let descriptor = descriptor(for: kind)
         let path = modelPath(for: descriptor.fileName)
-        debugLogger?(.model, "Loading local cleanup model \(descriptor.displayName).")
 
         if FileManager.default.fileExists(atPath: path.path), !Self.isVerifiedModelFile(path, descriptor: descriptor) {
             try? FileManager.default.removeItem(at: path)
-            debugLogger?(.model, "Removed local cleanup model with failed integrity check: \(descriptor.displayName).")
         }
 
         if !FileManager.default.fileExists(atPath: path.path) {
@@ -658,20 +603,17 @@ final class TextCleanupManager: ObservableObject, TextCleaningManaging {
                 if isCancelled {
                     self.state = .idle
                     self.errorMessage = nil
-                    debugLogger?(.model, "Cleanup model download cancelled: \(descriptor.displayName).")
                 } else {
                     self.errorMessage = "Failed to download cleanup model: \(error.localizedDescription)"
                     self.state = .error
-                    debugLogger?(.model, self.errorMessage ?? "Failed to download cleanup model.")
                 }
                 return
             }
         }
 
         if case .mlxRepository = descriptor.runtime {
-            errorMessage = "Downloaded \(descriptor.displayName). MLX inference is not wired into Ghost Pepper yet."
+            errorMessage = "Downloaded \(descriptor.displayName). MLX inference is not wired into MiniPepper yet."
             state = .error
-            debugLogger?(.model, errorMessage ?? "MLX model downloaded but runtime unavailable.")
             return
         }
 
@@ -690,7 +632,6 @@ final class TextCleanupManager: ObservableObject, TextCleaningManaging {
         guard let loadedModel else {
             errorMessage = "Failed to load the selected cleanup model."
             state = .error
-            debugLogger?(.model, "Local cleanup model unavailable: \(descriptor.displayName).")
             return
         }
 
@@ -701,7 +642,6 @@ final class TextCleanupManager: ObservableObject, TextCleaningManaging {
         activeLoadedModelKind = kind
         state = .ready
         errorMessage = nil
-        debugLogger?(.model, "Local cleanup model ready: \(descriptor.displayName).")
     }
 
     /// Kicks off a tracked `loadModel(kind:)` so callers can later cancel it
@@ -746,7 +686,6 @@ final class TextCleanupManager: ObservableObject, TextCleaningManaging {
         activeLoadedModelKind = nil
         state = .idle
         errorMessage = nil
-        debugLogger?(.model, "Unloaded local cleanup models.")
     }
 
     func shutdownBackend() {
@@ -756,7 +695,6 @@ final class TextCleanupManager: ObservableObject, TextCleaningManaging {
         } else {
             LLM.shutdownBackend()
         }
-        debugLogger?(.model, "Shutdown llama backend.")
     }
 
     var cachedModelKinds: Set<LocalCleanupModelKind> {

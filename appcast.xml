@@ -1,55 +1,7 @@
 <?xml version="1.0" standalone="yes"?>
 <rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/" version="2.0">
   <channel>
-    <title>Ghost Pepper</title>
-    <link>https://github.com/matthartman/ghost-pepper</link>
-    <item>
-      <title>Version 2.4.4</title>
-      <sparkle:version>22</sparkle:version>
-      <sparkle:shortVersionString>2.4.4</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <enclosure
-        url="https://github.com/matthartman/ghost-pepper/releases/download/v2.4.4/GhostPepper.dmg"
-        type="application/octet-stream"
-        sparkle:edSignature="EelzQI7GnrJJL0D6tdGSqj53fI2MCePX/bbqadj3u9XIMVByOhJRt+grIJ2Sxq5mR4I8B+1UfR5Cy9grU7eqCA=="
-        length="28164601"
-      />
-    </item>
-    <item>
-      <title>Version 2.4.2</title>
-      <sparkle:version>20</sparkle:version>
-      <sparkle:shortVersionString>2.4.2</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <enclosure
-        url="https://github.com/matthartman/ghost-pepper/releases/download/v2.4.2/GhostPepper.dmg"
-        type="application/octet-stream"
-        sparkle:edSignature="+0f3Nj3ssDRX/N52jFFwgxLdyURtjBEaBbINHbR5fS0peUqyTmP0iFYuC6WyF/buObklh2Rdv6wc9xtLxgGWDw=="
-        length="28140172"
-      />
-    </item>
-    <item>
-      <title>Version 2.4.1</title>
-      <sparkle:version>19</sparkle:version>
-      <sparkle:shortVersionString>2.4.1</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <enclosure
-        url="https://github.com/matthartman/ghost-pepper/releases/download/v2.4.1/GhostPepper.dmg"
-        type="application/octet-stream"
-        sparkle:edSignature="3FH8UN9evr0RDR7f7R3haJuVWSnEABwNBMO3e/EFkD2q66K97h5SOatDsGMUNNSztWRx19iGmIOe0VgP2yvICw=="
-        length="28621969"
-      />
-    </item>
-    <item>
-      <title>Version 2.3.0</title>
-      <sparkle:version>17</sparkle:version>
-      <sparkle:shortVersionString>2.3.0</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-      <enclosure
-        url="https://github.com/matthartman/ghost-pepper/releases/download/v2.3.0/GhostPepper.dmg"
-        type="application/octet-stream"
-        sparkle:edSignature="JUScCBfv0C9qvgNXWyMOSvTzwVkFpPo8mkXaayw8JPL8wJtX5ftu12/uLOlqpw1k/r/SYoGhNjxPUxW/tZ3+Cg=="
-        length="24658159"
-      />
-    </item>
+    <title>MiniPepper</title>
+    <link>https://github.com/LaganYT/mini-pepper</link>
   </channel>
 </rss>

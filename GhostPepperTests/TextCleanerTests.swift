@@ -185,24 +185,12 @@ final class TextCleanerTests: XCTestCase {
             localBackend: localBackend,
             correctionStore: correctionStore
         )
-        var sensitiveMessages: [String] = []
-        cleaner.sensitiveDebugLogger = { _, message in
-            sensitiveMessages.append(message)
-        }
-
         let result = await cleaner.clean(
             text: "chat gbt is ready",
             prompt: "Use OCR context if present."
         )
 
         XCTAssertEqual(result, "ghost-pepper is ready")
-        XCTAssertTrue(sensitiveMessages.contains(where: { $0.contains("Cleanup LLM transcript") }))
-        XCTAssertTrue(sensitiveMessages.contains(where: { $0.contains("System prompt") }))
-        XCTAssertTrue(sensitiveMessages.contains(where: { $0.contains("<USER-INPUT>") }))
-        XCTAssertFalse(sensitiveMessages.contains(where: { $0.contains("User input:\n<USER-INPUT>") }))
-        XCTAssertTrue(sensitiveMessages.contains(where: { $0.contains("Raw model output") }))
-        XCTAssertTrue(sensitiveMessages.contains(where: { $0.contains("Final cleaned output") }))
-        XCTAssertFalse(sensitiveMessages.contains(where: { $0.contains("Pre-cleanup corrections") }))
         XCTAssertFalse(sensitiveMessages.contains(where: { $0.contains("Post-cleanup corrections") }))
     }
 

@@ -10,8 +10,6 @@ private final class FakeHotkeyMonitor: HotkeyMonitoring {
     var onPushToTalkStop: (() -> Void)?
     var onToggleToTalkStart: (() -> Void)?
     var onToggleToTalkStop: (() -> Void)?
-    var onPepperChatStart: (() -> Void)?
-    var onPepperChatStop: (() -> Void)?
     var onRecordingRestart: (() -> Void)?
 
     var updatedBindings: [ChordAction: KeyChord] = [:]
@@ -124,43 +122,7 @@ private final class AsyncTestGate {
 
 @MainActor
 final class GhostPepperTests: XCTestCase {
-    private static let usageStatsBackfillKey = "usageStats.backfill.v2"
-    private static var previousUsageStatsBackfillValue: Any?
-
-    private let pepperChatAppStorageKeys = [
-        "pepperChatEnabled",
-        "pepperChatApiKey"
-    ]
-    private let pepperChatKeychainKeys = [
-        "pepperChatApiKey"
-    ]
-
-    override class func setUp() {
-        super.setUp()
-        let defaults = UserDefaults.standard
-        previousUsageStatsBackfillValue = defaults.object(forKey: usageStatsBackfillKey)
-        // AppState startup backfill scans the user's Documents directory. The
-        // app-state tests use temporary fixtures, so skip that disk scan here
-        // to keep XCTest from prompting for TCC access to Documents.
-        defaults.set(true, forKey: usageStatsBackfillKey)
-    }
-
-    override class func tearDown() {
-        let defaults = UserDefaults.standard
-        if let previousUsageStatsBackfillValue {
-            defaults.set(previousUsageStatsBackfillValue, forKey: usageStatsBackfillKey)
-        } else {
-            defaults.removeObject(forKey: usageStatsBackfillKey)
-        }
-        super.tearDown()
-    }
-
-    private func makeDebugLogStore() -> DebugLogStore {
-        let fileURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-            .appendingPathComponent("debug-log.json")
-        return DebugLogStore(storageURL: fileURL)
-    }
+    private var defaultBindings: [ChordAction: KeyChord] = [:]
 
     private func waitForCondition(
         timeoutNanoseconds: UInt64 = 1_000_000_000,
@@ -180,82 +142,6 @@ final class GhostPepperTests: XCTestCase {
         if !condition() {
             XCTFail("Timed out waiting for test condition")
         }
-    }
-
-    private func withClearedPepperChatAppStorage<T>(
-        _ body: () throws -> T
-    ) rethrows -> T {
-        let defaults = UserDefaults.standard
-        let originalValues = pepperChatAppStorageKeys.map { key in
-            (key, defaults.object(forKey: key))
-        }
-        let originalKeychainValues = pepperChatKeychainKeys.map { key in
-            (key, KeychainHelper.get(key))
-        }
-
-        for key in pepperChatAppStorageKeys {
-            defaults.removeObject(forKey: key)
-        }
-        for key in pepperChatKeychainKeys {
-            KeychainHelper.delete(key)
-        }
-
-        defer {
-            for (key, value) in originalValues {
-                if let value {
-                    defaults.set(value, forKey: key)
-                } else {
-                    defaults.removeObject(forKey: key)
-                }
-            }
-            for (key, value) in originalKeychainValues {
-                if let value {
-                    _ = KeychainHelper.set(value, for: key)
-                } else {
-                    KeychainHelper.delete(key)
-                }
-            }
-        }
-
-        return try body()
-    }
-
-    private func withClearedPepperChatAppStorage<T>(
-        _ body: () async throws -> T
-    ) async rethrows -> T {
-        let defaults = UserDefaults.standard
-        let originalValues = pepperChatAppStorageKeys.map { key in
-            (key, defaults.object(forKey: key))
-        }
-        let originalKeychainValues = pepperChatKeychainKeys.map { key in
-            (key, KeychainHelper.get(key))
-        }
-
-        for key in pepperChatAppStorageKeys {
-            defaults.removeObject(forKey: key)
-        }
-        for key in pepperChatKeychainKeys {
-            KeychainHelper.delete(key)
-        }
-
-        defer {
-            for (key, value) in originalValues {
-                if let value {
-                    defaults.set(value, forKey: key)
-                } else {
-                    defaults.removeObject(forKey: key)
-                }
-            }
-            for (key, value) in originalKeychainValues {
-                if let value {
-                    _ = KeychainHelper.set(value, for: key)
-                } else {
-                    KeychainHelper.delete(key)
-                }
-            }
-        }
-
-        return try await body()
     }
 
     override func tearDown() {
@@ -456,36 +342,6 @@ final class GhostPepperTests: XCTestCase {
         await initialLoad.value
     }
 
-    func testMeetingStopDrainsAudioDeliveredWhileCaptureStops() async throws {
-        guard #available(macOS 26, *) else {
-            throw XCTSkip("SpeechAnalyzer requires macOS 26 or later.")
-        }
-
-        let manager = ModelManager(
-            modelName: SpeechModelCatalog.speechAnalyzer.id,
-            speechAnalyzerBackendFactory: { _ in MeetingSpeechAnalyzerStub() }
-        )
-        await manager.loadModel(name: SpeechModelCatalog.speechAnalyzer.id)
-        let capture = FakeMeetingAudioCapture()
-        let session = MeetingSession(
-            meetingName: "Late audio",
-            transcriber: SpeechTranscriber(modelManager: manager),
-            saveDirectory: FileManager.default.temporaryDirectory,
-            capture: capture
-        )
-        capture.onStop = { [weak capture] in
-            capture?.onAudioChunk?(
-                TaggedAudioChunk(source: .mic, samples: [0.25], timestamp: 0)
-            )
-        }
-
-        try await session.start()
-        await session.stop()
-
-        await waitForCondition { session.transcript.segments.count == 1 }
-        XCTAssertEqual(session.transcript.segments.first?.text, "late audio")
-    }
-
     func testAppStateGatesRecordingWhileSpeechAnalyzerReloads() async throws {
         guard #available(macOS 26, *) else {
             throw XCTSkip("SpeechAnalyzer requires macOS 26 or later.")
@@ -525,53 +381,6 @@ final class GhostPepperTests: XCTestCase {
         reloadGate.release()
         await reload.value
         XCTAssertEqual(appState.status, .ready)
-    }
-
-    func testAppStateDoesNotStartPepperChatDuringSpeechAnalyzerReload() async throws {
-        guard #available(macOS 26, *) else {
-            throw XCTSkip("SpeechAnalyzer requires macOS 26 or later.")
-        }
-
-        try await withClearedPepperChatAppStorage {
-            var factoryCallCount = 0
-            let reloadGate = AsyncTestGate()
-            let manager = ModelManager(
-                modelName: SpeechModelCatalog.speechAnalyzer.id,
-                speechAnalyzerBackendFactory: { _ in
-                    factoryCallCount += 1
-                    if factoryCallCount == 2 {
-                        await reloadGate.wait()
-                    }
-                    return AppStateSpeechAnalyzerStub()
-                }
-            )
-            defer { reloadGate.release() }
-            let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
-            defaults.removePersistentDomain(forName: #function)
-            let appState = AppState(
-                hotkeyMonitor: FakeHotkeyMonitor(),
-                chordBindingStore: ChordBindingStore(defaults: defaults),
-                cleanupSettingsDefaults: defaults,
-                modelManager: manager
-            )
-            appState.pepperChatEnabled = true
-            appState.pepperChatApiKey = "test-key"
-            appState.speechModel = SpeechModelCatalog.speechAnalyzer.id
-            appState.preferredLanguage = "en"
-            await appState.loadSpeechModel(name: SpeechModelCatalog.speechAnalyzer.id)
-            appState.status = .ready
-
-            appState.preferredLanguage = "fr"
-            let reload = Task { await appState.reloadSpeechAnalyzerForPreferredLanguageIfNeeded() }
-            await waitForCondition { factoryCallCount >= 2 }
-
-            appState.beginPepperChatRecording()
-
-            XCTAssertFalse(appState.pepperChatSession.isRecording)
-
-            reloadGate.release()
-            await reload.value
-        }
     }
 
     func testAppStatePreservesUnrelatedErrorWhileReloadingSpeechAnalyzer() async throws {
@@ -778,249 +587,6 @@ final class GhostPepperTests: XCTestCase {
         await reload.value
 
         XCTAssertEqual(factoryCallCount, 2)
-        XCTAssertEqual(appState.status, .ready)
-    }
-
-    func testAppStateWaitsForActiveMeetingSessionBeforeReloadingSpeechAnalyzer() async throws {
-        guard #available(macOS 26, *) else {
-            throw XCTSkip("SpeechAnalyzer requires macOS 26 or later.")
-        }
-        var factoryCallCount = 0
-        let reloadGate = AsyncTestGate()
-        let manager = ModelManager(
-            modelName: SpeechModelCatalog.speechAnalyzer.id,
-            speechAnalyzerBackendFactory: { _ in
-                factoryCallCount += 1
-                if factoryCallCount == 2 {
-                    await reloadGate.wait()
-                }
-                return AppStateSpeechAnalyzerStub()
-            }
-        )
-        defer { reloadGate.release() }
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
-        defaults.removePersistentDomain(forName: #function)
-        let appState = AppState(
-            hotkeyMonitor: FakeHotkeyMonitor(),
-            chordBindingStore: ChordBindingStore(defaults: defaults),
-            cleanupSettingsDefaults: defaults,
-            modelManager: manager
-        )
-        appState.speechModel = SpeechModelCatalog.speechAnalyzer.id
-        appState.preferredLanguage = "en"
-        await appState.loadSpeechModel(name: SpeechModelCatalog.speechAnalyzer.id)
-        appState.status = .ready
-
-        let meetingSession = MeetingSession(
-            meetingName: "Test meeting",
-            transcriber: appState.transcriber,
-            saveDirectory: FileManager.default.temporaryDirectory
-        )
-        meetingSession.isActive = true
-        appState.activeMeetingSession = meetingSession
-        appState.preferredLanguage = "fr"
-
-        let reload = Task { await appState.reloadSpeechAnalyzerForPreferredLanguageIfNeeded() }
-        try await Task.sleep(nanoseconds: 100_000_000)
-
-        XCTAssertEqual(factoryCallCount, 1)
-        XCTAssertEqual(appState.status, .ready)
-
-        meetingSession.isActive = false
-        await waitForCondition { factoryCallCount >= 2 }
-        XCTAssertEqual(appState.status, .loading)
-
-        reloadGate.release()
-        await reload.value
-        XCTAssertEqual(appState.status, .ready)
-    }
-
-    func testAppStateWaitsForMeetingSessionStartupBeforeReloadingSpeechAnalyzer() async throws {
-        guard #available(macOS 26, *) else {
-            throw XCTSkip("SpeechAnalyzer requires macOS 26 or later.")
-        }
-        var factoryCallCount = 0
-        let reloadGate = AsyncTestGate()
-        let manager = ModelManager(
-            modelName: SpeechModelCatalog.speechAnalyzer.id,
-            speechAnalyzerBackendFactory: { _ in
-                factoryCallCount += 1
-                if factoryCallCount == 2 {
-                    await reloadGate.wait()
-                }
-                return AppStateSpeechAnalyzerStub()
-            }
-        )
-        defer { reloadGate.release() }
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
-        defaults.removePersistentDomain(forName: #function)
-        let appState = AppState(
-            hotkeyMonitor: FakeHotkeyMonitor(),
-            chordBindingStore: ChordBindingStore(defaults: defaults),
-            cleanupSettingsDefaults: defaults,
-            modelManager: manager
-        )
-        appState.speechModel = SpeechModelCatalog.speechAnalyzer.id
-        appState.preferredLanguage = "en"
-        await appState.loadSpeechModel(name: SpeechModelCatalog.speechAnalyzer.id)
-        appState.status = .ready
-
-        let startGate = AsyncTestGate()
-        let meetingSession = MeetingSession(
-            meetingName: "Starting meeting",
-            transcriber: appState.transcriber,
-            saveDirectory: FileManager.default.temporaryDirectory,
-            captureStartOverride: {
-                await startGate.wait()
-            }
-        )
-        appState.activeMeetingSession = meetingSession
-        let startTask = Task {
-            try? await meetingSession.start()
-        }
-        await waitForCondition { meetingSession.isStarting }
-        appState.preferredLanguage = "fr"
-
-        let reload = Task { await appState.reloadSpeechAnalyzerForPreferredLanguageIfNeeded() }
-        try await Task.sleep(nanoseconds: 100_000_000)
-
-        XCTAssertEqual(factoryCallCount, 1)
-        XCTAssertEqual(appState.status, .ready)
-
-        startGate.release()
-        await startTask.value
-        appState.activeMeetingSession = nil
-        await waitForCondition { factoryCallCount >= 2 }
-        XCTAssertEqual(appState.status, .loading)
-
-        reloadGate.release()
-        await reload.value
-        XCTAssertEqual(appState.status, .ready)
-    }
-
-    func testMeetingSessionStopWaitsForStartupToFinish() async throws {
-        let startGate = AsyncTestGate()
-        let session = MeetingSession(
-            meetingName: "Starting meeting",
-            transcriber: SpeechTranscriber(modelManager: ModelManager()),
-            saveDirectory: FileManager.default.temporaryDirectory,
-            captureStartOverride: {
-                await startGate.wait()
-            }
-        )
-
-        let startTask = Task {
-            try? await session.start()
-        }
-        await waitForCondition { session.isStarting }
-
-        let stopTask = Task { await session.stop() }
-        for _ in 0..<20 {
-            await Task.yield()
-        }
-        XCTAssertTrue(session.isStarting)
-
-        startGate.release()
-        await startTask.value
-        await stopTask.value
-
-        XCTAssertFalse(session.isActive)
-        XCTAssertFalse(session.isStarting)
-        XCTAssertFalse(session.isDraining)
-    }
-
-    func testMeetingSessionStopBeforeStartupCancelsNextStart() async throws {
-        var captureStartCallCount = 0
-        let session = MeetingSession(
-            meetingName: "Cancelled meeting",
-            transcriber: SpeechTranscriber(modelManager: ModelManager()),
-            saveDirectory: FileManager.default.temporaryDirectory,
-            captureStartOverride: {
-                captureStartCallCount += 1
-            }
-        )
-
-        await session.stop()
-        try await session.start()
-
-        XCTAssertEqual(captureStartCallCount, 0)
-        XCTAssertFalse(session.isActive)
-        XCTAssertFalse(session.isStarting)
-        XCTAssertFalse(session.isDraining)
-    }
-
-    func testMeetingSessionStopCleansUpAfterStartupFailure() async throws {
-        struct StartupFailure: Error {}
-        let session = MeetingSession(
-            meetingName: "Failed meeting",
-            transcriber: SpeechTranscriber(modelManager: ModelManager()),
-            saveDirectory: FileManager.default.temporaryDirectory,
-            captureStartOverride: {
-                throw StartupFailure()
-            }
-        )
-
-        do {
-            try await session.start()
-            XCTFail("Expected meeting startup to fail")
-        } catch is StartupFailure {
-            // Expected failure from the injected capture startup.
-        }
-
-        await session.stop()
-
-        XCTAssertFalse(session.isActive)
-        XCTAssertFalse(session.isStarting)
-        XCTAssertFalse(session.isDraining)
-        XCTAssertNotNil(session.fileURL)
-        XCTAssertNotNil(session.transcript.endDate)
-    }
-
-    func testAppStateWaitsForPepperChatTranscriptionBeforeReloadingSpeechAnalyzer() async throws {
-        guard #available(macOS 26, *) else {
-            throw XCTSkip("SpeechAnalyzer requires macOS 26 or later.")
-        }
-        var factoryCallCount = 0
-        let reloadGate = AsyncTestGate()
-        let manager = ModelManager(
-            modelName: SpeechModelCatalog.speechAnalyzer.id,
-            speechAnalyzerBackendFactory: { _ in
-                factoryCallCount += 1
-                if factoryCallCount == 2 {
-                    await reloadGate.wait()
-                }
-                return AppStateSpeechAnalyzerStub()
-            }
-        )
-        defer { reloadGate.release() }
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
-        defaults.removePersistentDomain(forName: #function)
-        let appState = AppState(
-            hotkeyMonitor: FakeHotkeyMonitor(),
-            chordBindingStore: ChordBindingStore(defaults: defaults),
-            cleanupSettingsDefaults: defaults,
-            modelManager: manager
-        )
-        appState.speechModel = SpeechModelCatalog.speechAnalyzer.id
-        appState.preferredLanguage = "en"
-        await appState.loadSpeechModel(name: SpeechModelCatalog.speechAnalyzer.id)
-        appState.status = .ready
-
-        appState.pepperChatSession.isTranscribing = true
-        appState.preferredLanguage = "fr"
-
-        let reload = Task { await appState.reloadSpeechAnalyzerForPreferredLanguageIfNeeded() }
-        try await Task.sleep(nanoseconds: 100_000_000)
-
-        XCTAssertEqual(factoryCallCount, 1)
-        XCTAssertEqual(appState.status, .ready)
-
-        appState.pepperChatSession.isTranscribing = false
-        await waitForCondition { factoryCallCount >= 2 }
-        XCTAssertEqual(appState.status, .loading)
-
-        reloadGate.release()
-        await reload.value
         XCTAssertEqual(appState.status, .ready)
     }
 
@@ -1279,93 +845,6 @@ final class GhostPepperTests: XCTestCase {
         XCTAssertEqual(appState.cleanupBackend, .localModels)
     }
 
-    func testAppStateDefaultsPepperChatToEnabledWhenZoTokenAlreadyStored() throws {
-        try withClearedPepperChatAppStorage {
-            UserDefaults.standard.set("zo_sk_existing", forKey: "pepperChatApiKey")
-
-            let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
-            defaults.removePersistentDomain(forName: #function)
-            let appState = AppState(
-                hotkeyMonitor: FakeHotkeyMonitor(),
-                chordBindingStore: ChordBindingStore(defaults: defaults),
-                cleanupSettingsDefaults: defaults
-            )
-            appState.loadStoredIntegrationKeysIfNeeded()
-
-            XCTAssertTrue(appState.pepperChatEnabled)
-        }
-    }
-
-    func testAppStateDefaultsPepperChatToDisabledWithoutZoToken() throws {
-        try withClearedPepperChatAppStorage {
-            let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
-            defaults.removePersistentDomain(forName: #function)
-            let appState = AppState(
-                hotkeyMonitor: FakeHotkeyMonitor(),
-                chordBindingStore: ChordBindingStore(defaults: defaults),
-                cleanupSettingsDefaults: defaults
-            )
-            appState.loadStoredIntegrationKeysIfNeeded()
-
-            XCTAssertFalse(appState.pepperChatEnabled)
-        }
-    }
-
-    func testAppStateUsesStoredPepperChatToggleOverZoTokenBackCompatDefault() throws {
-        try withClearedPepperChatAppStorage {
-            UserDefaults.standard.set("zo_sk_existing", forKey: "pepperChatApiKey")
-            UserDefaults.standard.set(false, forKey: "pepperChatEnabled")
-
-            let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
-            defaults.removePersistentDomain(forName: #function)
-            let appState = AppState(
-                hotkeyMonitor: FakeHotkeyMonitor(),
-                chordBindingStore: ChordBindingStore(defaults: defaults),
-                cleanupSettingsDefaults: defaults
-            )
-            appState.loadStoredIntegrationKeysIfNeeded()
-
-            XCTAssertFalse(appState.pepperChatEnabled)
-        }
-    }
-
-    func testAppStateStartHotkeyMonitorOmitsPepperChatBindingWhenDisabled() async throws {
-        try await withClearedPepperChatAppStorage {
-            UserDefaults.standard.set(false, forKey: "pepperChatEnabled")
-
-            let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
-            defaults.removePersistentDomain(forName: #function)
-            let monitor = FakeHotkeyMonitor()
-            let appState = AppState(
-                hotkeyMonitor: monitor,
-                chordBindingStore: ChordBindingStore(defaults: defaults)
-            )
-
-            await appState.startHotkeyMonitor()
-
-            XCTAssertNil(monitor.updatedBindings[.pepperChat])
-        }
-    }
-
-    func testAppStateDoesNotStartPepperChatRecordingWhenDisabled() throws {
-        try withClearedPepperChatAppStorage {
-            UserDefaults.standard.set(false, forKey: "pepperChatEnabled")
-            UserDefaults.standard.set("zo_sk_existing", forKey: "pepperChatApiKey")
-
-            let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
-            defaults.removePersistentDomain(forName: #function)
-            let appState = AppState(
-                hotkeyMonitor: FakeHotkeyMonitor(),
-                chordBindingStore: ChordBindingStore(defaults: defaults),
-                cleanupSettingsDefaults: defaults
-            )
-
-            appState.beginPepperChatRecording()
-
-            XCTAssertFalse(appState.pepperChatSession.isRecording)
-        }
-    }
-
     func testSpeechModelPresentationDoesNotExposeManagerLoadFailureInMenuErrorMessage() {
         let loadError = NSError(
             domain: NSURLErrorDomain,
@@ -1489,43 +968,6 @@ final class GhostPepperTests: XCTestCase {
         XCTAssertFalse(appState.postPasteLearningEnabled)
         XCTAssertFalse(appState.postPasteLearningCoordinator.learningEnabled)
         XCTAssertEqual(defaults.object(forKey: "postPasteLearningEnabled") as? Bool, false)
-    }
-
-    func testAppStateDefaultsSoundsEnabled() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
-        defaults.removePersistentDomain(forName: #function)
-
-        let appState = AppState(
-            hotkeyMonitor: FakeHotkeyMonitor(),
-            chordBindingStore: ChordBindingStore(defaults: defaults),
-            cleanupSettingsDefaults: defaults
-        )
-
-        XCTAssertTrue(appState.playSounds)
-    }
-
-    func testAppStatePersistsSoundPreference() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
-        defaults.removePersistentDomain(forName: #function)
-
-        let appState = AppState(
-            hotkeyMonitor: FakeHotkeyMonitor(),
-            chordBindingStore: ChordBindingStore(defaults: defaults),
-            cleanupSettingsDefaults: defaults
-        )
-
-        appState.playSounds = false
-
-        XCTAssertFalse(appState.playSounds)
-        XCTAssertEqual(defaults.object(forKey: "playSounds") as? Bool, false)
-
-        let reloadedAppState = AppState(
-            hotkeyMonitor: FakeHotkeyMonitor(),
-            chordBindingStore: ChordBindingStore(defaults: defaults),
-            cleanupSettingsDefaults: defaults
-        )
-
-        XCTAssertFalse(reloadedAppState.playSounds)
     }
 
     func testPrepareRecordingSessionStreamsChunksToDiarizationAndTranscriptionSessions() async throws {
@@ -1920,22 +1362,6 @@ final class GhostPepperTests: XCTestCase {
         XCTAssertTrue(appState.acquirePipeline(for: .liveRecording))
     }
 
-    func testSoundEffectsSkipPlaybackWhenDisabled() {
-        var startPlayCount = 0
-        var stopPlayCount = 0
-        let soundEffects = SoundEffects(
-            isEnabled: { false },
-            startPlayer: { startPlayCount += 1 },
-            stopPlayer: { stopPlayCount += 1 }
-        )
-
-        soundEffects.playStart()
-        soundEffects.playStop()
-
-        XCTAssertEqual(startPlayCount, 0)
-        XCTAssertEqual(stopPlayCount, 0)
-    }
-
     func testAppStateRelaunchAppUsesConfiguredRelauncher() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defaults.removePersistentDomain(forName: #function)
@@ -2262,27 +1688,6 @@ final class GhostPepperTests: XCTestCase {
         XCTAssertFalse(source.contains("DisclosureGroup(isExpanded: $isExpanded)"))
     }
 
-    func testAppStateShowDebugLogHostsSwiftUIViaContentViewController() throws {
-        closeWindows(titled: "Ghost Pepper Debug Log")
-        defer { closeWindows(titled: "Ghost Pepper Debug Log") }
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
-        defaults.removePersistentDomain(forName: #function)
-        let appState = AppState(
-            hotkeyMonitor: FakeHotkeyMonitor(),
-            chordBindingStore: ChordBindingStore(defaults: defaults),
-            cleanupSettingsDefaults: defaults
-        )
-
-        appState.showDebugLog()
-
-        let window = try XCTUnwrap(
-            NSApp.windows.first(where: { $0.title == "Ghost Pepper Debug Log" && $0.isVisible })
-        )
-        defer { window.close() }
-
-        XCTAssertNotNil(window.contentViewController)
-    }
-
     private func settingsWindowSource() throws -> String {
         let testFileURL = URL(fileURLWithPath: #filePath)
         let repositoryURL = testFileURL
@@ -2293,55 +1698,6 @@ final class GhostPepperTests: XCTestCase {
             .appendingPathComponent("UI")
             .appendingPathComponent("SettingsWindow.swift")
         return try String(contentsOf: sourceURL, encoding: .utf8)
-    }
-
-    func testDebugLogWindowControllerCloseButtonOrdersWindowOutWithoutClosing() throws {
-        closeWindows(titled: "Ghost Pepper Debug Log")
-        defer { closeWindows(titled: "Ghost Pepper Debug Log") }
-        let controller = DebugLogWindowController()
-        let debugLogStore = makeDebugLogStore()
-
-        controller.show(debugLogStore: debugLogStore)
-        let window = try XCTUnwrap(
-            NSApp.windows.first(where: { $0.title == "Ghost Pepper Debug Log" && $0.isVisible })
-        )
-
-        let shouldClose = window.delegate?.windowShouldClose?(window)
-
-        XCTAssertEqual(shouldClose, false)
-        XCTAssertFalse(window.isVisible)
-
-        controller.show(debugLogStore: debugLogStore)
-        let reopenedWindow = try XCTUnwrap(
-            NSApp.windows.first(where: { $0.title == "Ghost Pepper Debug Log" && $0.isVisible })
-        )
-
-        XCTAssertTrue(window === reopenedWindow)
-    }
-
-    func testAppStateShowDebugLogReusesSingleWindow() throws {
-        closeWindows(titled: "Ghost Pepper Debug Log")
-        defer { closeWindows(titled: "Ghost Pepper Debug Log") }
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
-        defaults.removePersistentDomain(forName: #function)
-        let appState = AppState(
-            hotkeyMonitor: FakeHotkeyMonitor(),
-            chordBindingStore: ChordBindingStore(defaults: defaults),
-            cleanupSettingsDefaults: defaults
-        )
-
-        appState.showDebugLog()
-        let firstWindow = try XCTUnwrap(
-            NSApp.windows.first(where: { $0.title == "Ghost Pepper Debug Log" && $0.isVisible })
-        )
-        appState.showDebugLog()
-
-        let secondWindow = try XCTUnwrap(
-            NSApp.windows.first(where: { $0.title == "Ghost Pepper Debug Log" && $0.isVisible })
-        )
-        defer { secondWindow.close() }
-
-        XCTAssertTrue(firstWindow === secondWindow)
     }
 
     func testAppStateShortcutCaptureSuspendsHotkeyMonitor() throws {
@@ -2424,40 +1780,6 @@ final class GhostPepperTests: XCTestCase {
         appState.cleanupEnabled = true
 
         XCTAssertTrue(appState.shouldLoadLocalCleanupModels)
-    }
-
-    func testAppStateRecordsCleanupDebugSnapshotOnlyWhileDebugViewerIsOpen() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
-        defaults.removePersistentDomain(forName: #function)
-        let debugLogStore = makeDebugLogStore()
-        let appState = AppState(
-            hotkeyMonitor: FakeHotkeyMonitor(),
-            chordBindingStore: ChordBindingStore(defaults: defaults),
-            cleanupSettingsDefaults: defaults,
-            debugLogStore: debugLogStore
-        )
-
-        appState.recordCleanupDebugSnapshot(
-            rawTranscription: "raw text",
-            windowContext: OCRContext(windowContents: "window text"),
-            cleanedOutput: "cleaned text",
-            attemptedCleanup: true
-        )
-        XCTAssertTrue(debugLogStore.formattedText.isEmpty)
-
-        debugLogStore.beginLiveViewing()
-        appState.recordCleanupDebugSnapshot(
-            rawTranscription: "raw text",
-            windowContext: OCRContext(windowContents: "window text"),
-            cleanedOutput: "cleaned text",
-            attemptedCleanup: true
-        )
-        debugLogStore.endLiveViewing()
-
-        let formattedText = debugLogStore.formattedText
-        XCTAssertTrue(formattedText.contains("raw text"))
-        XCTAssertTrue(formattedText.contains("windowContext=captured"))
-        XCTAssertTrue(formattedText.contains("cleaned text"))
     }
 
     func testAppStateReturnsRawTranscriptionWhenCleanupModelIsUnavailable() async throws {
@@ -2582,12 +1904,10 @@ final class GhostPepperTests: XCTestCase {
         let storeDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         let labStore = TranscriptionLabStore(directoryURL: storeDirectory, maxEntries: 50)
-        let debugLogStore = makeDebugLogStore()
         let appState = AppState(
             hotkeyMonitor: FakeHotkeyMonitor(),
             chordBindingStore: ChordBindingStore(defaults: defaults),
             cleanupSettingsDefaults: defaults,
-            debugLogStore: debugLogStore,
             transcriptionLabStore: labStore
         )
         appState.transcriptionLabEnabled = true
@@ -2604,7 +1924,6 @@ final class GhostPepperTests: XCTestCase {
         )
 
         XCTAssertTrue(try labStore.loadEntries().isEmpty)
-        XCTAssertTrue(debugLogStore.entries.isEmpty)
     }
 
     func testAppStateArchivesRecordingWithDiarizationSummary() async throws {

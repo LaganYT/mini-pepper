@@ -29,7 +29,7 @@ struct RunningAppDragTile: View {
                 .fill(Color(nsColor: .controlBackgroundColor))
                 .strokeBorder(Color(nsColor: .separatorColor))
         )
-        .help("Drag the exact running Ghost Pepper app into System Settings")
+        .help("Drag the exact running MiniPepper app into System Settings")
     }
 }
 

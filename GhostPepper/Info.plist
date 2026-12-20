@@ -5,19 +5,21 @@
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.github.matthartman.ghostpepper</string>
+	<string>com.github.laganyt.minipepper</string>
 	<key>CFBundleName</key>
-	<string>Ghost Pepper</string>
+	<string>MiniPepper</string>
+	<key>CFBundleDisplayName</key>
+	<string>MiniPepper</string>
 	<key>CFBundleShortVersionString</key>
 	<string>2.4.4</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>Google OAuth Callback</string>
+			<string>MiniPepper URL Scheme</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>com.github.matthartman.ghostpepper</string>
+				<string>com.github.laganyt.minipepper</string>
 			</array>
 		</dict>
 	</array>
@@ -26,11 +28,11 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Ghost Pepper needs microphone access to record your voice for transcription.</string>
+	<string>MiniPepper needs microphone access to record your voice for transcription.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Ghost Pepper uses on-device speech recognition to transcribe your recordings.</string>
+	<string>MiniPepper uses on-device speech recognition to transcribe your recordings.</string>
 	<key>SUFeedURL</key>
-	<string>https://raw.githubusercontent.com/matthartman/ghost-pepper/main/appcast.xml</string>
+	<string>https://raw.githubusercontent.com/LaganYT/mini-pepper/main/appcast.xml</string>
 	<key>SUEnableInstallerLauncherService</key>
 	<true/>
 	<key>SUPublicEDKey</key>

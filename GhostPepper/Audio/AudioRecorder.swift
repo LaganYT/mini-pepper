@@ -5,6 +5,7 @@ final class AudioRecorder {
     var onRecordingStarted: (() -> Void)?
     var onRecordingStopped: (() -> Void)?
     var onConvertedAudioChunk: (([Float]) -> Void)?
+    var onAudioLevel: ((Float) -> Void)?
 
     /// The device ID to record from. If nil, uses the system default.
     var targetDeviceID: AudioDeviceID?
@@ -357,6 +358,18 @@ final class AudioRecorder {
 
         recordConvertedChunkArrival()
         onConvertedAudioChunk?(frames)
+
+        if let onAudioLevel, !frames.isEmpty {
+            var sumOfSquares: Float = 0
+            for sample in frames {
+                sumOfSquares += sample * sample
+            }
+            let rms = (sumOfSquares / Float(frames.count)).squareRoot()
+            // Convert RMS to a perceptual [0, 1] level tuned for typical speech.
+            let db = 20 * log10f(max(rms, 1e-6))
+            let normalized = max(0, min(1, (db + 50) / 38))
+            onAudioLevel(normalized)
+        }
     }
 
     private func resetTapDrainState(bufferDurationSeconds: TimeInterval) {

@@ -85,7 +85,7 @@ private struct ModelInventoryRow: View {
                     if row.isSelected {
                         Text("Selected")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(Color.blueFire)
                     }
                 }
 
@@ -183,10 +183,10 @@ private struct PieProgressIndicator: View {
 
             if let progress {
                 PieSliceShape(progress: max(0.05, min(progress, 1)))
-                    .fill(Color.orange)
+                    .fill(Color.blueFire)
             } else {
                 PieSliceShape(progress: 0.28)
-                    .fill(Color.orange)
+                    .fill(Color.blueFire)
                     .rotationEffect(rotation)
                     .onAppear {
                         withAnimation(.linear(duration: 1).repeatForever(autoreverses: false)) {

@@ -1,1 +1,0 @@
-../../GhostPepper/Cleanup/CleanupModelProbeCLI.swift

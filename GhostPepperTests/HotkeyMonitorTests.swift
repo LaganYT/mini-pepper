@@ -348,7 +348,6 @@ final class HotkeyMonitorTests: XCTestCase {
             eventProcessor: { work in work() }
         )
         var events: [String] = []
-        var logs: [String] = []
 
         monitor.onRecordingStart = {
             events.append("start")
@@ -356,15 +355,11 @@ final class HotkeyMonitorTests: XCTestCase {
         monitor.onRecordingStop = {
             events.append("stop")
         }
-        monitor.debugLogger = { _, message in
-            logs.append(message)
-        }
 
         monitor.handleInput(.keyDown(a))
         monitor.handleInput(.keyUp(a))
 
         XCTAssertEqual(events, [])
-        XCTAssertEqual(logs, [])
     }
 
     func testFlagsChangedSnapshotsDoNotRestartChordFromStaleModifierState() throws {

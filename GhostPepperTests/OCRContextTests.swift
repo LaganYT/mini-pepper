@@ -82,28 +82,4 @@ final class OCRContextTests: XCTestCase {
         XCTAssertEqual(captureService.captureCallCount, 1)
     }
 
-    func testCaptureLogsFullOCRTextOnlyToSensitiveLogger() async {
-        let captureService = SpyWindowCaptureService()
-        captureService.nextImage = TestImageFactory.makeCGImage()
-        var regularMessages: [String] = []
-        var sensitiveMessages: [String] = []
-        let service = FrontmostWindowOCRService(
-            permissionProvider: { true },
-            windowCaptureService: captureService,
-            recognizeText: { _, _ in
-                "hello from ocr"
-            }
-        )
-        service.debugLogger = { _, message in
-            regularMessages.append(message)
-        }
-        service.sensitiveDebugLogger = { _, message in
-            sensitiveMessages.append(message)
-        }
-
-        _ = await service.captureContext(customWords: [])
-
-        XCTAssertFalse(regularMessages.contains(where: { $0.contains("hello from ocr") }))
-        XCTAssertTrue(sensitiveMessages.contains(where: { $0.contains("hello from ocr") }))
-    }
 }

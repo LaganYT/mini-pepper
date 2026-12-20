@@ -23,7 +23,6 @@ final class PostPasteLearningCoordinator {
     private let scheduler: Scheduler
     private let revisit: Revisit
 
-    var debugLogger: ((DebugLogCategory, String) -> Void)?
 
     init(
         correctionStore: CorrectionStore,
@@ -41,11 +40,9 @@ final class PostPasteLearningCoordinator {
 
     func handlePaste(_ session: PasteSession) {
         guard learningEnabled else {
-            debugLogger?(.cleanup, "Post-paste learning skipped because it is disabled.")
             return
         }
 
-        debugLogger?(.cleanup, "Scheduled post-paste learning polling session.")
         schedulePoll(
             for: session,
             progress: LearningProgress(
@@ -68,7 +65,6 @@ final class PostPasteLearningCoordinator {
 
     private func poll(session: PasteSession, progress: LearningProgress) async {
         guard learningEnabled else {
-            debugLogger?(.cleanup, "Post-paste learning skipped because it is disabled.")
             return
         }
 
@@ -80,20 +76,13 @@ final class PostPasteLearningCoordinator {
             if nextProgress.baselineText == nil {
                 nextProgress.baselineText = observedText
                 nextProgress.latestObservedText = observedText
-                debugLogger?(.cleanup, "Post-paste learning captured initial text-field snapshot during polling.")
             } else if !Self.stringsMatch(observedText, nextProgress.latestObservedText ?? "") {
                 nextProgress.latestObservedText = observedText
                 nextProgress.stablePollCount = 0
-                debugLogger?(.cleanup, "Post-paste learning observed text-field edits and is waiting for them to settle.")
             } else if nextProgress.latestObservedText != nil {
                 nextProgress.stablePollCount += 1
-                debugLogger?(
-                    .cleanup,
-                    "Post-paste learning observed \(nextProgress.stablePollCount)s of text-field quiescence."
-                )
             }
         } else {
-            debugLogger?(.cleanup, "Post-paste learning poll found no readable focused text field.")
         }
 
         if let baselineText = nextProgress.baselineText,
@@ -104,7 +93,6 @@ final class PostPasteLearningCoordinator {
         }
 
         if nextProgress.completedPollCount >= Self.maximumPollCount {
-            debugLogger?(.cleanup, "Post-paste learning skipped because the polling window expired without a stable correction.")
             return
         }
 
@@ -117,18 +105,15 @@ final class PostPasteLearningCoordinator {
             to: observedText,
             constrainedTo: pastedText
         ) else {
-            debugLogger?(.cleanup, "Post-paste learning skipped because no narrow correction could be inferred.")
             return
         }
 
         guard learningEnabled else {
-            debugLogger?(.cleanup, "Post-paste learning skipped because it was disabled before storing.")
             return
         }
 
         await MainActor.run {
             guard self.learningEnabled else {
-                self.debugLogger?(.cleanup, "Post-paste learning skipped because it was disabled before storing.")
                 return
             }
 
@@ -138,7 +123,6 @@ final class PostPasteLearningCoordinator {
 
     private func store(_ replacement: MisheardReplacement) {
         correctionStore.appendCommonlyMisheard(replacement)
-        debugLogger?(.cleanup, "Post-paste learning learned replacement: \(replacement.wrong) -> \(replacement.right)")
         onLearnedCorrection?(replacement)
     }
 

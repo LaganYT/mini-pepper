@@ -23,14 +23,14 @@ struct ShortcutRecorderView: View {
                             .monospaced()
                     }
                     .buttonStyle(BorderedProminentButtonStyle())
-                    .tint(.orange)
+                    .tint(.blueFire)
                 } else {
                     Button(action: toggleRecording) {
                         Text(buttonLabel)
                             .monospaced()
                     }
                     .buttonStyle(BorderedButtonStyle())
-                    .tint(.orange)
+                    .tint(.blueFire)
                 }
             }
 

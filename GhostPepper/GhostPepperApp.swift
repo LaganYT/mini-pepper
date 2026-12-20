@@ -7,7 +7,7 @@ class LazyUpdaterController {
 
 @main
 struct GhostPepperApp: App {
-    private static let automaticTerminationReason = "Ghost Pepper keeps a persistent menu bar presence."
+    private static let automaticTerminationReason = "MiniPepper keeps a persistent menu bar presence."
     private static let forceOnboarding = ProcessInfo.processInfo.arguments.contains("--force-onboarding")
     @StateObject private var appState = AppState()
     @AppStorage("onboardingCompleted") private var onboardingCompleted = false
@@ -37,7 +37,7 @@ struct GhostPepperApp: App {
                 case .loading:
                     Image(systemName: "ellipsis.circle")
                         .symbolRenderingMode(.palette)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(Color.blueFire)
                 case .error:
                     Image(systemName: "exclamationmark.triangle")
                         .symbolRenderingMode(.palette)
@@ -56,18 +56,15 @@ struct GhostPepperApp: App {
                     onboardingController.show(appState: appState) {
                         onboardingCompleted = true
                         await appState.initialize()
-                        appState.showMeetingTranscriptWindow()
                     }
                 } else if onboardingCompleted {
                     Task {
                         await appState.initialize()
-                        appState.showMeetingTranscriptWindow()
                     }
                 } else {
                     onboardingController.show(appState: appState) {
                         onboardingCompleted = true
                         await appState.initialize()
-                        appState.showMeetingTranscriptWindow()
                     }
                 }
             }
@@ -76,5 +73,6 @@ struct GhostPepperApp: App {
                 appState.prepareForTermination()
             }
         }
+        .menuBarExtraStyle(.window)
     }
 }

@@ -32,7 +32,6 @@ final class ModelManager: ObservableObject {
     private(set) var modelName: String
     @Published private(set) var error: Error?
 
-    var debugLogger: ((DebugLogCategory, String) -> Void)?
 
     var isReady: Bool {
         state == .ready
@@ -108,7 +107,6 @@ final class ModelManager: ObservableObject {
 
         state = .loading
         error = nil
-        debugLogger?(.model, "Loading speech model \(modelName).")
 
         do {
             do {
@@ -118,17 +116,14 @@ final class ModelManager: ObservableObject {
                     throw error
                 }
 
-                debugLogger?(.model, "Speech model \(modelName) load timed out. Retrying once.")
                 clearLoadedModelInstances()
                 await retryLoadDelay()
                 try await loadRequestedModel(requestedModel, language: language)
             }
             self.state = .ready
-            debugLogger?(.model, "Speech model \(modelName) loaded successfully.")
         } catch {
             self.error = error
             self.state = .error
-            debugLogger?(.model, "Speech model \(modelName) failed to load: \(error.localizedDescription)")
         }
 
         guard let queuedLoadRequest else { return }
@@ -249,7 +244,6 @@ final class ModelManager: ObservableObject {
                 return try await speechAnalyzerBackend.transcribe(audioBuffer: audioBuffer)
             }
         } catch {
-            debugLogger?(.model, "Speech transcription failed for \(modelName): \(error.localizedDescription)")
             return nil
         }
     }
@@ -315,10 +309,6 @@ final class ModelManager: ObservableObject {
                     do {
                         _ = try diarizer.process(samples: samples)
                     } catch {
-                        self.debugLogger?(
-                            .model,
-                            "Speaker filtering diarization chunk failed: \(error.localizedDescription)"
-                        )
                     }
                 },
                 finish: {
@@ -332,7 +322,6 @@ final class ModelManager: ObservableObject {
                 }
             )
         } catch {
-            debugLogger?(.model, "Speaker filtering diarizer failed to load: \(error.localizedDescription)")
             return nil
         }
     }
@@ -362,10 +351,6 @@ final class ModelManager: ObservableObject {
                 do {
                     _ = try diarizer.process(samples: audioChunk)
                 } catch {
-                    debugLogger?(
-                        .model,
-                        "Speaker tagging diarization chunk failed: \(error.localizedDescription)"
-                    )
                 }
             }
 
@@ -385,7 +370,6 @@ final class ModelManager: ObservableObject {
                 speakerTaggedTranscript: speakerTaggedTranscript
             )
         } catch {
-            debugLogger?(.model, "Speaker tagging diarizer failed to load: \(error.localizedDescription)")
             return nil
         }
     }
@@ -404,7 +388,6 @@ final class ModelManager: ObservableObject {
             usingSpeechSegments: speechSegments
         )
         if rescuedSpans != spans {
-            debugLogger?(.model, "Speaker tagging rescued single-speaker spans with VAD speech segments.")
         }
         return rescuedSpans
     }
@@ -428,7 +411,6 @@ final class ModelManager: ObservableObject {
                 .filter { $0.duration > 0 }
             return speechSegments.isEmpty ? nil : speechSegments
         } catch {
-            debugLogger?(.model, "Single-speaker VAD rescue failed: \(error.localizedDescription)")
             return nil
         }
     }
