@@ -29,6 +29,10 @@ final class MLXNemotronStreamingModel: NemotronStreamingModel {
 private final class MLXNemotronStreamSessionBackend: NemotronStreamSessionBackend {
     private let session: NemotronASRStreamSession
 
+    var currentText: String {
+        session.text
+    }
+
     init(session: NemotronASRStreamSession) {
         self.session = session
     }

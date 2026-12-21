@@ -337,15 +337,157 @@ final class RecordingSessionCoordinatorTests: XCTestCase {
         XCTAssertNil(transcript)
         XCTAssertFalse(backend.didFinish)
     }
+
+    func testNemotronRecordingTranscriptionSessionEmitsLivePartials() async {
+        let backend = StubNemotronStreamSessionBackend(
+            stepTexts: ["hello", "hello", "hello world"],
+            finalText: "hello world!"
+        )
+        let session = NemotronRecordingTranscriptionSession(backend: backend)
+        let partials = LockedValue<[String]>([])
+        session.onPartialTranscript = { text in
+            Task {
+                await partials.append(text)
+            }
+        }
+
+        session.appendAudioChunk([1, 2])
+        session.appendAudioChunk([3, 4])
+        session.appendAudioChunk([5, 6])
+        try? await Task.sleep(nanoseconds: 30_000_000)
+
+        let transcript = await session.finishTranscription()
+        try? await Task.sleep(nanoseconds: 20_000_000)
+
+        XCTAssertEqual(transcript, "hello world!")
+        let emitted = await partials.get()
+        XCTAssertEqual(emitted, ["hello", "hello world"])
+    }
+
+    func testChunkedRecordingTranscriptionSessionEmitsCumulativePartials() async {
+        let partials = LockedValue<[String]>([])
+        let session = ChunkedRecordingTranscriptionSession(
+            chunkSizeSamples: 4,
+            shiftSamples: 2,
+            transcribeChunk: { samples in
+                switch samples {
+                case [1, 2, 3, 4]:
+                    return "hello there"
+                case [3, 4, 5, 6]:
+                    return "there world"
+                default:
+                    return nil
+                }
+            }
+        )
+        session.onPartialTranscript = { text in
+            Task {
+                await partials.append(text)
+            }
+        }
+
+        session.appendAudioChunk([1, 2, 3, 4])
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        session.appendAudioChunk([5, 6])
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        let transcript = await session.finishTranscription()
+        try? await Task.sleep(nanoseconds: 20_000_000)
+
+        XCTAssertEqual(transcript, "hello there world")
+        let emitted = await partials.get()
+        XCTAssertEqual(emitted, ["hello there", "hello there world"])
+    }
+
+    func testRollingPreviewSessionStreamsSingleFlightAndUsesFullBufferForFinal() async {
+        let previewCalls = LockedValue<[[Float]]>([])
+        let finalBuffer = LockedValue<[Float]?>(nil)
+        let partials = LockedValue<[String]>([])
+
+        let session = RollingPreviewRecordingTranscriptionSession(
+            minimumPreviewSamples: 4,
+            previewIntervalSamples: 4,
+            maxPreviewWindowSamples: 6,
+            transcribePreview: { samples in
+                await previewCalls.append(samples)
+                try? await Task.sleep(nanoseconds: 30_000_000)
+                return samples.count >= 6 ? "hello world" : "hello"
+            },
+            transcribeFinal: { samples in
+                await finalBuffer.set(samples)
+                return "hello world."
+            }
+        )
+        session.onPartialTranscript = { text in
+            Task {
+                await partials.append(text)
+            }
+        }
+
+        session.appendAudioChunk([1, 2, 3, 4])
+        // Should be coalesced while first preview is in flight.
+        session.appendAudioChunk([5, 6, 7, 8])
+        try? await Task.sleep(nanoseconds: 60_000_000)
+
+        session.appendAudioChunk([9, 10, 11, 12])
+        try? await Task.sleep(nanoseconds: 60_000_000)
+
+        let transcript = await session.finishTranscription()
+
+        XCTAssertEqual(transcript, "hello world.")
+        XCTAssertFalse(session.allowsBatchFallback)
+        XCTAssertFalse(session.supportsConcurrentFinalization)
+
+        let recordedPreviews = await previewCalls.get()
+        XCTAssertEqual(recordedPreviews.count, 2)
+        XCTAssertEqual(recordedPreviews[0], [1, 2, 3, 4])
+        XCTAssertEqual(recordedPreviews[1], [7, 8, 9, 10, 11, 12])
+
+        let recordedFinal = await finalBuffer.get()
+        XCTAssertEqual(recordedFinal, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+
+        let emitted = await partials.get()
+        XCTAssertEqual(emitted, ["hello", "hello world"])
+    }
+
+    func testRollingPreviewSessionCancelSuppressesFinalTranscript() async {
+        let finalCalled = LockedValue<Bool>(false)
+        let session = RollingPreviewRecordingTranscriptionSession(
+            minimumPreviewSamples: 4,
+            previewIntervalSamples: 4,
+            transcribePreview: { _ in
+                try? await Task.sleep(nanoseconds: 30_000_000)
+                return "ignored"
+            },
+            transcribeFinal: { _ in
+                await finalCalled.set(true)
+                return "should not run"
+            }
+        )
+
+        session.appendAudioChunk([1, 2, 3, 4])
+        session.cancel()
+
+        let transcript = await session.finishTranscription()
+        let didCallFinal = await finalCalled.get()
+
+        XCTAssertNil(transcript)
+        XCTAssertFalse(didCallFinal)
+    }
 }
 
 private final class StubNemotronStreamSessionBackend: NemotronStreamSessionBackend, @unchecked Sendable {
     private let stateQueue = DispatchQueue(
         label: "RecordingSessionCoordinatorTests.StubNemotronStreamSessionBackend"
     )
+    private let stepTexts: [String]
     private let finalText: String
     private var storedChunks: [[Float]] = []
     private var storedDidFinish = false
+    private var storedCurrentText = ""
+
+    var currentText: String {
+        stateQueue.sync { storedCurrentText }
+    }
 
     var appendedChunks: [[Float]] {
         stateQueue.sync { storedChunks }
@@ -355,13 +497,18 @@ private final class StubNemotronStreamSessionBackend: NemotronStreamSessionBacke
         stateQueue.sync { storedDidFinish }
     }
 
-    init(finalText: String) {
+    init(stepTexts: [String] = [], finalText: String) {
+        self.stepTexts = stepTexts
         self.finalText = finalText
     }
 
     func step(_ samples: [Float]) {
         stateQueue.sync {
+            let index = storedChunks.count
             storedChunks.append(samples)
+            if index < stepTexts.count {
+                storedCurrentText = stepTexts[index]
+            }
         }
     }
 

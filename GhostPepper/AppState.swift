@@ -461,6 +461,12 @@ class AppState: ObservableObject {
             }
         }
 
+        activeRecordingTranscriptionSession?.onPartialTranscript = { [weak self] partial in
+            Task { @MainActor in
+                self?.handlePartialTranscript(partial)
+            }
+        }
+
         guard ignoreOtherSpeakers, selectedSpeechModelSupportsSpeakerFiltering else {
             if let activeRecordingTranscriptionSession {
                 audioRecorder.onConvertedAudioChunk = { [weak activeRecordingTranscriptionSession] samples in
@@ -494,8 +500,14 @@ class AppState: ObservableObject {
         }
     }
 
+    private func handlePartialTranscript(_ text: String) {
+        guard status == .recording || isRecording else { return }
+        overlay.updateLiveTranscript(text)
+    }
+
     private func clearRecordingSessionCoordinator() {
         audioRecorder.onConvertedAudioChunk = nil
+        activeRecordingTranscriptionSession?.onPartialTranscript = nil
         activeRecordingSessionCoordinator = nil
         activeRecordingTranscriptionSession = nil
     }
@@ -675,6 +687,7 @@ class AppState: ObservableObject {
             }
             status = .cleaningUp
             if shouldPaste {
+                overlay.updateLiveTranscript(text)
                 overlay.show(message: .cleaningUp)
             }
         } else {

@@ -271,6 +271,7 @@ private final class StubNemotronStreamingModel: NemotronStreamingModel {
 private final class StubNemotronRecordingSession: RecordingTranscriptionSession {
     let allowsBatchFallback = false
     let supportsConcurrentFinalization = false
+    var onPartialTranscript: ((String) -> Void)?
     private let transcript: String
     private let onAppend: ([Float]) -> Void
 

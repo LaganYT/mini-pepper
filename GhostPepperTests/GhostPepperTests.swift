@@ -52,6 +52,7 @@ private final class FakeRecordingTranscriptionSession: RecordingTranscriptionSes
     var finalTranscript: String?
     let allowsBatchFallback: Bool
     let supportsConcurrentFinalization = false
+    var onPartialTranscript: ((String) -> Void)?
 
     init(finalTranscript: String?, allowsBatchFallback: Bool = false) {
         self.finalTranscript = finalTranscript
@@ -701,6 +702,31 @@ final class GhostPepperTests: XCTestCase {
         XCTAssertNotNil(hostingView)
         XCTAssertEqual(hostingView?.sizingOptions, [])
         XCTAssertFalse(panel?.contentView is NSHostingView<OverlayPillView>)
+    }
+
+    func testOverlayModelTruncatesLongLiveTranscriptFromHeadOnWordBoundary() {
+        let text = "one two three four five six seven eight nine ten"
+        let display = RecordingOverlayModel.previewDisplayText(from: text, maxCharacters: 20)
+
+        XCTAssertTrue(display.hasPrefix("…"))
+        XCTAssertTrue(display.hasSuffix("ten"))
+        XCTAssertLessThanOrEqual(display.count, 21)
+    }
+
+    func testOverlayModelPreservesLiveTranscriptAcrossTranscribingAndCleanupThenResets() {
+        let model = RecordingOverlayModel()
+        model.isVisible = true
+        model.update(message: .recording)
+        model.updateLiveTranscript("testing live preview")
+
+        model.update(message: .transcribing)
+        XCTAssertEqual(model.liveTranscript, "testing live preview")
+
+        model.update(message: .cleaningUp)
+        XCTAssertEqual(model.liveTranscript, "testing live preview")
+
+        model.update(message: .recording)
+        XCTAssertEqual(model.liveTranscript, "")
     }
 
     private func unwrapPrivateOptional<T>(named name: String, from object: Any) -> T? {

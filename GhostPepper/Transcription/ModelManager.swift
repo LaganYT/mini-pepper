@@ -200,20 +200,7 @@ final class ModelManager: ObservableObject {
         do {
             switch model.backend {
             case .whisperKit:
-                guard let whisperKit else { return nil }
-                var decodeOptions = DecodingOptions()
-                if let language {
-                    decodeOptions.language = language
-                } else {
-                    decodeOptions.detectLanguage = true
-                }
-                let results: [TranscriptionResult] = try await whisperKit.transcribe(audioArray: audioBuffer, decodeOptions: decodeOptions)
-                let text = results
-                    .map(\.text)
-                    .joined(separator: " ")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                let cleaned = SpeechTranscriber.removeArtifacts(from: text)
-                return cleaned.isEmpty ? nil : cleaned
+                return await transcribeWithWhisper(audioBuffer: audioBuffer, language: language)
             case .fluidAudio:
                 switch model.fluidAudioVariant {
                 case .qwen3AsrInt8:
@@ -248,12 +235,51 @@ final class ModelManager: ObservableObject {
         }
     }
 
+    private func transcribeWithWhisper(audioBuffer: [Float], language: String?) async -> String? {
+        guard let whisperKit else { return nil }
+        do {
+            var decodeOptions = DecodingOptions()
+            if let language {
+                decodeOptions.language = language
+            } else {
+                decodeOptions.detectLanguage = true
+            }
+            let results: [TranscriptionResult] = try await whisperKit.transcribe(
+                audioArray: audioBuffer,
+                decodeOptions: decodeOptions
+            )
+            let text = results
+                .map(\.text)
+                .joined(separator: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleaned = SpeechTranscriber.removeArtifacts(from: text)
+            return cleaned.isEmpty ? nil : cleaned
+        } catch {
+            return nil
+        }
+    }
+
     func makeRecordingTranscriptionSession(language: String? = nil) -> RecordingTranscriptionSession? {
         guard let model = SpeechModelCatalog.model(named: modelName) else {
             return nil
         }
 
         switch model.backend {
+        case .whisperKit:
+            guard whisperKit != nil else {
+                return nil
+            }
+            return RollingPreviewRecordingTranscriptionSession(
+                minimumPreviewSamples: 12_000,   // ~0.75s before first Whisper preview
+                previewIntervalSamples: 12_000,  // ~0.75s between single-flight updates
+                maxPreviewWindowSamples: 16_000 * 20,
+                transcribePreview: { [weak self] audioBuffer in
+                    await self?.transcribeWithWhisper(audioBuffer: audioBuffer, language: language)
+                },
+                transcribeFinal: { [weak self] audioBuffer in
+                    await self?.transcribeWithWhisper(audioBuffer: audioBuffer, language: language)
+                }
+            )
         case .fluidAudio:
             switch model.fluidAudioVariant {
             case .qwen3AsrInt8:
@@ -263,29 +289,32 @@ final class ModelManager: ObservableObject {
                 }
                 return nil
             case .parakeetV3, .none:
-                guard let fluidAudioModels,
-                      let fluidAudioManager else {
+                guard let fluidAudioManager else {
                     return nil
                 }
-                return SlidingWindowRecordingTranscriptionSession(
-                    models: fluidAudioModels,
-                    fullBufferTranscription: { audioBuffer in
-                        do {
-                            let result = try await fluidAudioManager.transcribe(audioBuffer, source: .microphone)
-                            let cleaned = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                            return cleaned.isEmpty ? nil : cleaned
-                        } catch {
-                            return nil
-                        }
+                let transcribeBuffer: @Sendable ([Float]) async -> String? = { audioBuffer in
+                    do {
+                        let result = try await fluidAudioManager.transcribe(audioBuffer, source: .microphone)
+                        let cleaned = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        return cleaned.isEmpty ? nil : cleaned
+                    } catch {
+                        return nil
                     }
+                }
+                return RollingPreviewRecordingTranscriptionSession(
+                    minimumPreviewSamples: 8_000,   // ~0.5s before first Parakeet preview
+                    previewIntervalSamples: 6_400,  // ~0.4s between single-flight updates
+                    maxPreviewWindowSamples: 16_000 * 20,
+                    transcribePreview: transcribeBuffer,
+                    transcribeFinal: transcribeBuffer
                 )
             }
         case .mlxAudio:
             return nemotronStreamingModel?.makeSession(
                 language: model.isEnglishOnly ? "en" : language
             )
-        case .whisperKit, .speechAnalyzer:
-            return nil
+        case .speechAnalyzer:
+            return speechAnalyzerBackend?.makeRecordingSession()
         }
     }
 

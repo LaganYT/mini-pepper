@@ -5,14 +5,20 @@ import FluidAudio
 protocol RecordingTranscriptionSession: AnyObject {
     var allowsBatchFallback: Bool { get }
     var supportsConcurrentFinalization: Bool { get }
+    var onPartialTranscript: ((String) -> Void)? { get set }
     func appendAudioChunk(_ samples: [Float])
     func finishTranscription() async -> String?
     func cancel()
 }
 
 protocol NemotronStreamSessionBackend: AnyObject {
+    var currentText: String { get }
     func step(_ samples: [Float])
     func finish() -> String
+}
+
+extension NemotronStreamSessionBackend {
+    var currentText: String { "" }
 }
 
 final class NemotronRecordingTranscriptionSession: RecordingTranscriptionSession, @unchecked Sendable {
@@ -24,9 +30,16 @@ final class NemotronRecordingTranscriptionSession: RecordingTranscriptionSession
     private var isCancelled = false
     private var isFinishing = false
     private var appendTask: Task<Void, Never>?
+    private var partialTranscriptHandler: ((String) -> Void)?
+    private var lastEmittedPartial = ""
 
     let allowsBatchFallback = false
     let supportsConcurrentFinalization = false
+
+    var onPartialTranscript: ((String) -> Void)? {
+        get { stateQueue.sync { partialTranscriptHandler } }
+        set { stateQueue.sync { partialTranscriptHandler = newValue } }
+    }
 
     init(backend: NemotronStreamSessionBackend) {
         self.backend = backend
@@ -54,6 +67,19 @@ final class NemotronRecordingTranscriptionSession: RecordingTranscriptionSession
                 }
 
                 self.backend.step(samples)
+                let currentText = self.backend.currentText
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let handler = self.stateQueue.sync { () -> ((String) -> Void)? in
+                    guard self.isCancelled == false,
+                          self.isFinishing == false,
+                          currentText.isEmpty == false,
+                          currentText != self.lastEmittedPartial else {
+                        return nil
+                    }
+                    self.lastEmittedPartial = currentText
+                    return self.partialTranscriptHandler
+                }
+                handler?(currentText)
             }
         }
     }
@@ -142,17 +168,42 @@ final class SlidingWindowRecordingTranscriptionSession: RecordingTranscriptionSe
     private var didCleanup = false
     private var appendTask: Task<Void, Never>?
     private var bufferedSamples: [Float] = []
+    private var partialTranscriptHandler: ((String) -> Void)?
+    private var lastEmittedPartial = ""
+    private let partialForwarder: PartialTranscriptForwarder?
 
     var allowsBatchFallback: Bool {
         fullBufferTranscription == nil
     }
     let supportsConcurrentFinalization = true
 
+    var onPartialTranscript: ((String) -> Void)? {
+        get { stateQueue.sync { partialTranscriptHandler } }
+        set { stateQueue.sync { partialTranscriptHandler = newValue } }
+    }
+
+    private final class PartialTranscriptForwarder: @unchecked Sendable {
+        var target: ((String) -> Void)?
+    }
+
     init(
         fullBufferTranscription: (@Sendable ([Float]) async -> String?)? = nil,
         handleFactory: @escaping @Sendable () async throws -> StreamingRecordingHandle
     ) {
         self.fullBufferTranscription = fullBufferTranscription
+        self.partialForwarder = nil
+        handleTask = Task {
+            try await handleFactory()
+        }
+    }
+
+    private init(
+        fullBufferTranscription: (@Sendable ([Float]) async -> String?)?,
+        partialForwarder: PartialTranscriptForwarder,
+        handleFactory: @escaping @Sendable () async throws -> StreamingRecordingHandle
+    ) {
+        self.fullBufferTranscription = fullBufferTranscription
+        self.partialForwarder = partialForwarder
         handleTask = Task {
             try await handleFactory()
         }
@@ -163,8 +214,27 @@ final class SlidingWindowRecordingTranscriptionSession: RecordingTranscriptionSe
         config: SlidingWindowAsrConfig = .streaming,
         fullBufferTranscription: (@Sendable ([Float]) async -> String?)? = nil
     ) {
-        self.init(fullBufferTranscription: fullBufferTranscription) {
+        let forwarder = PartialTranscriptForwarder()
+        self.init(
+            fullBufferTranscription: fullBufferTranscription,
+            partialForwarder: forwarder
+        ) {
             let manager = SlidingWindowAsrManager(config: config)
+            let updates = await manager.transcriptionUpdates
+            let updatesTask = Task {
+                for await _ in updates {
+                    let confirmed = await manager.confirmedTranscript
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let volatile = await manager.volatileTranscript
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let combined = [confirmed, volatile]
+                        .filter { !$0.isEmpty }
+                        .joined(separator: " ")
+                    if !combined.isEmpty {
+                        forwarder.target?(combined)
+                    }
+                }
+            }
             try await manager.start(models: models, source: .microphone)
 
             return StreamingRecordingHandle(
@@ -175,16 +245,38 @@ final class SlidingWindowRecordingTranscriptionSession: RecordingTranscriptionSe
                     await manager.streamAudio(buffer)
                 },
                 finishTranscription: {
-                    try await manager.finish()
+                    let text = try await manager.finish()
+                    updatesTask.cancel()
+                    return text
                 },
                 cancel: {
+                    updatesTask.cancel()
                     await manager.cancel()
                 },
                 cleanup: {
+                    updatesTask.cancel()
                     await manager.cleanup()
                 }
             )
         }
+        forwarder.target = { [weak self] text in
+            self?.emitPartialTranscript(text)
+        }
+    }
+
+    private func emitPartialTranscript(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let handler = stateQueue.sync { () -> ((String) -> Void)? in
+            guard isCancelled == false,
+                  isFinishing == false,
+                  trimmed.isEmpty == false,
+                  trimmed != lastEmittedPartial else {
+                return nil
+            }
+            lastEmittedPartial = trimmed
+            return partialTranscriptHandler
+        }
+        handler?(trimmed)
     }
 
     func appendAudioChunk(_ samples: [Float]) {
@@ -353,9 +445,16 @@ final class QwenRecordingTranscriptionSession: RecordingTranscriptionSession, @u
     private var isCancelled = false
     private var isFinishing = false
     private var appendTask: Task<Void, Never>?
+    private var partialTranscriptHandler: ((String) -> Void)?
+    private var lastEmittedPartial = ""
 
     let allowsBatchFallback = false
     let supportsConcurrentFinalization = false
+
+    var onPartialTranscript: ((String) -> Void)? {
+        get { stateQueue.sync { partialTranscriptHandler } }
+        set { stateQueue.sync { partialTranscriptHandler = newValue } }
+    }
 
     init(asrManager: Qwen3AsrManager) {
         streamingManager = Qwen3StreamingManager(
@@ -389,14 +488,22 @@ final class QwenRecordingTranscriptionSession: RecordingTranscriptionSession, @u
                     .transcript
                     .trimmingCharacters(in: .whitespacesAndNewlines)
 
-                stateQueue.sync {
+                let partialToEmit = stateQueue.sync { () -> (String, ((String) -> Void)?)? in
                     guard self.isCancelled == false else {
-                        return
+                        return nil
                     }
 
                     if let transcript, transcript.isEmpty == false {
                         self.latestTranscript = transcript
+                        if self.isFinishing == false, transcript != self.lastEmittedPartial {
+                            self.lastEmittedPartial = transcript
+                            return (transcript, self.partialTranscriptHandler)
+                        }
                     }
+                    return nil
+                }
+                if let (text, handler) = partialToEmit {
+                    handler?(text)
                 }
             }
             return true
@@ -479,9 +586,16 @@ final class ChunkedRecordingTranscriptionSession: RecordingTranscriptionSession,
     private var nextTranscriptChunkIndex = 0
     private var isCancelled = false
     private var isFinishing = false
+    private var partialTranscriptHandler: ((String) -> Void)?
+    private var lastEmittedPartial = ""
 
     let allowsBatchFallback = true
     let supportsConcurrentFinalization = false
+
+    var onPartialTranscript: ((String) -> Void)? {
+        get { stateQueue.sync { partialTranscriptHandler } }
+        set { stateQueue.sync { partialTranscriptHandler = newValue } }
+    }
 
     init(
         chunkSizeSamples: Int = 17_920,
@@ -597,10 +711,20 @@ final class ChunkedRecordingTranscriptionSession: RecordingTranscriptionSession,
 
         pendingChunkTranscripts[chunkIndex] = transcript?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        flushCompletedTranscripts()
+        if let partialToEmit = flushCompletedTranscripts(),
+           isFinishing == false,
+           partialToEmit.isEmpty == false,
+           partialToEmit != lastEmittedPartial {
+            lastEmittedPartial = partialToEmit
+            let handler = partialTranscriptHandler
+            DispatchQueue.global(qos: .userInitiated).async {
+                handler?(partialToEmit)
+            }
+        }
     }
 
-    private func flushCompletedTranscripts() {
+    private func flushCompletedTranscripts() -> String? {
+        var didAppend = false
         while let cleaned = pendingChunkTranscripts.removeValue(forKey: nextTranscriptChunkIndex) {
             nextTranscriptChunkIndex += 1
 
@@ -614,11 +738,20 @@ final class ChunkedRecordingTranscriptionSession: RecordingTranscriptionSession,
             }
 
             transcriptSegments.append(deduplicated)
+            didAppend = true
             previousTail = deduplicated
                 .split(separator: " ")
                 .suffix(tailWordCount)
                 .joined(separator: " ")
         }
+
+        guard didAppend else {
+            return nil
+        }
+
+        let transcript = transcriptSegments.joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return transcript.isEmpty ? nil : transcript
     }
 
     private func deduplicateOverlap(previous: String, current: String) -> String {
@@ -641,6 +774,159 @@ final class ChunkedRecordingTranscriptionSession: RecordingTranscriptionSession,
         }
 
         return current
+    }
+}
+
+/// Streams single-flight rolling preview transcripts during recording, then
+/// transcribes the full accumulated buffer once on finish so final accuracy
+/// matches batch mode.
+final class RollingPreviewRecordingTranscriptionSession: RecordingTranscriptionSession, @unchecked Sendable {
+    private let minimumPreviewSamples: Int
+    private let previewIntervalSamples: Int
+    private let maxPreviewWindowSamples: Int
+    private let transcribePreview: @Sendable ([Float]) async -> String?
+    private let transcribeFinal: @Sendable ([Float]) async -> String?
+    private let stateQueue = DispatchQueue(
+        label: "GhostPepper.RollingPreviewRecordingTranscriptionSession.state"
+    )
+
+    private var bufferedSamples: [Float] = []
+    private var samplesSinceLastPreview = 0
+    private var isPreviewInFlight = false
+    private var previewTask: Task<Void, Never>?
+    private var isCancelled = false
+    private var isFinishing = false
+    private var partialTranscriptHandler: ((String) -> Void)?
+    private var lastEmittedPartial = ""
+
+    let allowsBatchFallback = false
+    let supportsConcurrentFinalization = false
+
+    var onPartialTranscript: ((String) -> Void)? {
+        get { stateQueue.sync { partialTranscriptHandler } }
+        set { stateQueue.sync { partialTranscriptHandler = newValue } }
+    }
+
+    init(
+        minimumPreviewSamples: Int = 8_000,
+        previewIntervalSamples: Int = 8_000,
+        maxPreviewWindowSamples: Int = 16_000 * 20,
+        transcribePreview: @escaping @Sendable ([Float]) async -> String?,
+        transcribeFinal: @escaping @Sendable ([Float]) async -> String?
+    ) {
+        self.minimumPreviewSamples = minimumPreviewSamples
+        self.previewIntervalSamples = previewIntervalSamples
+        self.maxPreviewWindowSamples = maxPreviewWindowSamples
+        self.transcribePreview = transcribePreview
+        self.transcribeFinal = transcribeFinal
+    }
+
+    func appendAudioChunk(_ samples: [Float]) {
+        guard samples.isEmpty == false else {
+            return
+        }
+
+        stateQueue.sync {
+            guard isCancelled == false, isFinishing == false else {
+                return
+            }
+
+            bufferedSamples.append(contentsOf: samples)
+            samplesSinceLastPreview += samples.count
+
+            guard isPreviewInFlight == false,
+                  bufferedSamples.count >= minimumPreviewSamples,
+                  samplesSinceLastPreview >= previewIntervalSamples else {
+                return
+            }
+
+            samplesSinceLastPreview = 0
+            isPreviewInFlight = true
+            let previewWindow: [Float]
+            if bufferedSamples.count > maxPreviewWindowSamples {
+                previewWindow = Array(bufferedSamples.suffix(maxPreviewWindowSamples))
+            } else {
+                previewWindow = bufferedSamples
+            }
+
+            previewTask = Task { [weak self] in
+                guard let self else { return }
+                let transcript = await self.transcribePreview(previewWindow)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+
+                let partialToEmit = self.stateQueue.sync { () -> (String, ((String) -> Void)?)? in
+                    self.isPreviewInFlight = false
+                    self.previewTask = nil
+
+                    guard self.isCancelled == false,
+                          self.isFinishing == false,
+                          let transcript,
+                          transcript.isEmpty == false,
+                          transcript != self.lastEmittedPartial else {
+                        return nil
+                    }
+
+                    self.lastEmittedPartial = transcript
+                    return (transcript, self.partialTranscriptHandler)
+                }
+
+                if let (text, handler) = partialToEmit {
+                    handler?(text)
+                }
+            }
+        }
+    }
+
+    func finishTranscription() async -> String? {
+        let state = stateQueue.sync { () -> (shouldFinish: Bool, inFlightPreview: Task<Void, Never>?) in
+            guard isCancelled == false, isFinishing == false else {
+                return (false, nil)
+            }
+            isFinishing = true
+            return (true, previewTask)
+        }
+
+        guard state.shouldFinish else {
+            return nil
+        }
+
+        _ = await state.inFlightPreview?.value
+
+        let fullBuffer = stateQueue.sync { () -> [Float]? in
+            guard isCancelled == false else {
+                return nil
+            }
+            let buffer = bufferedSamples
+            bufferedSamples = []
+            return buffer
+        }
+
+        guard let fullBuffer, fullBuffer.isEmpty == false else {
+            return nil
+        }
+
+        let finalTranscript = await transcribeFinal(fullBuffer)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard stateQueue.sync(execute: { isCancelled == false }) else {
+            return nil
+        }
+
+        return finalTranscript?.isEmpty == false ? finalTranscript : nil
+    }
+
+    func cancel() {
+        let taskToCancel = stateQueue.sync { () -> Task<Void, Never>? in
+            isCancelled = true
+            isFinishing = true
+            bufferedSamples = []
+            samplesSinceLastPreview = 0
+            isPreviewInFlight = false
+            let task = previewTask
+            previewTask = nil
+            return task
+        }
+        taskToCancel?.cancel()
     }
 }
 

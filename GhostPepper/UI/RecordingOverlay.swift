@@ -52,8 +52,46 @@ final class RecordingOverlayModel: ObservableObject {
     @Published var isVisible: Bool = false
     @Published var barLevels: [CGFloat] = Array(repeating: 0.08, count: barCount)
     @Published var recordingStartedAt: Date?
+    @Published var liveTranscript: String = ""
 
     private var smoothedLevel: Float = 0
+
+    var supportsLiveTranscript: Bool {
+        switch message {
+        case .recording, .transcribing, .cleaningUp:
+            return true
+        default:
+            return false
+        }
+    }
+
+    var hasLiveTranscript: Bool {
+        supportsLiveTranscript && !liveTranscript.isEmpty
+    }
+
+    var previewDisplayText: String {
+        Self.previewDisplayText(from: liveTranscript)
+    }
+
+    static func previewDisplayText(from rawText: String, maxCharacters: Int = 120) -> String {
+        let normalized = rawText
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+
+        guard normalized.count > maxCharacters else {
+            return normalized
+        }
+
+        let tail = normalized.suffix(maxCharacters)
+        if let firstSpace = tail.firstIndex(of: " "), firstSpace != tail.endIndex {
+            let trimmedTail = tail[tail.index(after: firstSpace)...]
+            if !trimmedTail.isEmpty {
+                return "…\(trimmedTail)"
+            }
+        }
+        return "…\(tail)"
+    }
 
     func update(message: OverlayMessage) {
         let wasRecording = self.message == .recording && isVisible
@@ -64,10 +102,24 @@ final class RecordingOverlayModel: ObservableObject {
                 recordingStartedAt = Date()
                 smoothedLevel = 0
                 barLevels = Array(repeating: 0.08, count: Self.barCount)
+                liveTranscript = ""
             }
         } else {
             recordingStartedAt = nil
+            if message != .transcribing && message != .cleaningUp {
+                liveTranscript = ""
+            }
         }
+    }
+
+    func updateLiveTranscript(_ text: String) {
+        guard supportsLiveTranscript else { return }
+        let normalized = text
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        guard !normalized.isEmpty, normalized != liveTranscript else { return }
+        liveTranscript = normalized
     }
 
     func pushAudioLevel(_ rawLevel: Float) {
@@ -109,6 +161,7 @@ final class RecordingOverlayController {
     private var dismissWorkItem: DispatchWorkItem?
     private var hidePanelWorkItem: DispatchWorkItem?
     private var currentMessage: OverlayMessage?
+    private var currentPanelSize: NSSize?
     private let model = RecordingOverlayModel()
 
     var onNoSoundSettingsTapped: (() -> Void)?
@@ -120,8 +173,8 @@ final class RecordingOverlayController {
         hidePanelWorkItem?.cancel()
         hidePanelWorkItem = nil
 
-        let size = panelSize(for: message)
         model.update(message: message)
+        let size = panelSize(for: message)
 
         if let hostingView = hostingView, let panel = panel {
             hostingView.rootView = makePillView()
@@ -178,6 +231,19 @@ final class RecordingOverlayController {
         model.pushAudioLevel(level)
     }
 
+    func updateLiveTranscript(_ text: String) {
+        guard let message = currentMessage,
+              message == .recording || message == .transcribing || message == .cleaningUp else {
+            return
+        }
+        model.updateLiveTranscript(text)
+        guard let panel, let hostingView else { return }
+        let targetSize = panelSize(for: message)
+        if currentPanelSize != targetSize {
+            resizeAndPosition(panel: panel, hostingView: hostingView, size: targetSize)
+        }
+    }
+
     func dismiss() {
         dismissWorkItem?.cancel()
         dismissWorkItem = nil
@@ -186,16 +252,20 @@ final class RecordingOverlayController {
 
         guard let panel = panel else {
             currentMessage = nil
+            currentPanelSize = nil
+            model.liveTranscript = ""
             return
         }
 
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if reduceMotion {
             model.isVisible = false
+            model.liveTranscript = ""
             panel.orderOut(nil)
             self.panel = nil
             self.hostingView = nil
             currentMessage = nil
+            currentPanelSize = nil
             return
         }
 
@@ -212,6 +282,8 @@ final class RecordingOverlayController {
                 self.panel = nil
                 self.hostingView = nil
                 self.currentMessage = nil
+                self.currentPanelSize = nil
+                self.model.liveTranscript = ""
             }
         }
         hidePanelWorkItem = workItem
@@ -233,6 +305,7 @@ final class RecordingOverlayController {
     }
 
     private func resizeAndPosition(panel: NSPanel, hostingView: NSHostingView<OverlayPillView>, size: NSSize) {
+        currentPanelSize = size
         panel.setContentSize(size)
         panel.contentViewController?.view.frame = NSRect(origin: .zero, size: size)
         hostingView.frame = NSRect(origin: .zero, size: size)
@@ -253,12 +326,22 @@ final class RecordingOverlayController {
     private func panelSize(for message: OverlayMessage) -> NSSize {
         switch message {
         case .recording:
+            if model.hasLiveTranscript {
+                let isMultiLine = model.previewDisplayText.count > 52
+                return NSSize(width: isMultiLine ? 460 : 420, height: isMultiLine ? 132 : 112)
+            }
             return NSSize(width: 260, height: 78)
         case .clipboardFallback:
             return NSSize(width: 520, height: 112)
         case .learnedCorrection, .noSoundDetected:
             return NSSize(width: 420, height: 92)
-        case .modelLoading, .cleaningUp, .transcribing:
+        case .cleaningUp, .transcribing:
+            if model.hasLiveTranscript {
+                let isMultiLine = model.previewDisplayText.count > 52
+                return NSSize(width: isMultiLine ? 460 : 420, height: isMultiLine ? 124 : 106)
+            }
+            return NSSize(width: 240, height: 76)
+        case .modelLoading:
             return NSSize(width: 240, height: 76)
         }
     }
@@ -314,19 +397,22 @@ struct OverlayPillView: View {
     private let accentDeep = Color.blueFireDeep
 
     var body: some View {
+        let isExpanded = model.hasLiveTranscript
+        let cornerRadius: CGFloat = isExpanded ? 22 : 28
+
         pillContent
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.horizontal, isExpanded ? 18 : 16)
+            .padding(.vertical, isExpanded ? 12 : 10)
             .background {
-                Capsule(style: .continuous)
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(.ultraThinMaterial)
                     .environment(\.colorScheme, .dark)
                     .overlay(
-                        Capsule(style: .continuous)
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                             .fill(Color(red: 0.02, green: 0.04, blue: 0.10).opacity(0.66))
                     )
                     .overlay(
-                        Capsule(style: .continuous)
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                             .strokeBorder(
                                 LinearGradient(
                                     colors: [
@@ -344,6 +430,7 @@ struct OverlayPillView: View {
             .opacity(model.isVisible ? 1 : 0)
             .scaleEffect(model.isVisible || reduceMotion ? 1.0 : 0.88)
             .offset(y: model.isVisible || reduceMotion ? 0 : 10)
+            .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84), value: isExpanded)
             .onAppear {
                 isPulsing = true
             }
@@ -357,23 +444,13 @@ struct OverlayPillView: View {
     private var pillContent: some View {
         switch model.message {
         case .recording:
-            HStack(spacing: 12) {
-                Circle()
-                    .fill(Color(red: 1.0, green: 0.27, blue: 0.23))
-                    .frame(width: 8, height: 8)
-                    .shadow(color: Color.red.opacity(0.6), radius: isPulsing ? 4 : 1)
-                    .opacity(isPulsing ? 0.55 : 1.0)
-                    .animation(
-                        reduceMotion ? nil : .easeInOut(duration: 0.7).repeatForever(autoreverses: true),
-                        value: isPulsing
-                    )
-
-                WaveformBarsView(levels: model.barLevels)
-                    .frame(width: 112, height: 22)
-
-                if let startedAt = model.recordingStartedAt {
-                    RecordingTimerView(startDate: startedAt)
+            if model.hasLiveTranscript {
+                VStack(spacing: 8) {
+                    liveTranscriptText(opacity: 0.96)
+                    recordingControlsRow
                 }
+            } else {
+                recordingControlsRow
             }
 
         case .modelLoading:
@@ -388,14 +465,13 @@ struct OverlayPillView: View {
             }
 
         case .transcribing, .cleaningUp:
-            HStack(spacing: 10) {
-                ProgressView()
-                    .controlSize(.small)
-                    .tint(accentBlue)
-                    .colorScheme(.dark)
-                Text(model.message.primaryText)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
+            if model.hasLiveTranscript {
+                VStack(spacing: 6) {
+                    liveTranscriptText(opacity: 0.68)
+                    statusProgressRow
+                }
+            } else {
+                statusProgressRow
             }
 
         case .learnedCorrection:
@@ -465,6 +541,48 @@ struct OverlayPillView: View {
                 }
             }
         }
+    }
+    private var recordingControlsRow: some View {
+        HStack(spacing: 12) {
+            Circle()
+                .fill(Color(red: 1.0, green: 0.27, blue: 0.23))
+                .frame(width: 8, height: 8)
+                .shadow(color: Color.red.opacity(0.6), radius: isPulsing ? 4 : 1)
+                .opacity(isPulsing ? 0.55 : 1.0)
+                .animation(
+                    reduceMotion ? nil : .easeInOut(duration: 0.7).repeatForever(autoreverses: true),
+                    value: isPulsing
+                )
+
+            WaveformBarsView(levels: model.barLevels)
+                .frame(width: 112, height: 22)
+
+            if let startedAt = model.recordingStartedAt {
+                RecordingTimerView(startDate: startedAt)
+            }
+        }
+    }
+
+    private var statusProgressRow: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+                .controlSize(.small)
+                .tint(accentBlue)
+                .colorScheme(.dark)
+            Text(model.message.primaryText)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
+        }
+    }
+
+    private func liveTranscriptText(opacity: Double) -> some View {
+        Text(model.previewDisplayText)
+            .font(.system(size: 13.5, weight: .medium))
+            .foregroundStyle(.white.opacity(opacity))
+            .lineLimit(2)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity)
     }
 }
 
