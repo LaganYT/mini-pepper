@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import AppKit
 import CoreAudio
 import ServiceManagement
@@ -708,6 +709,40 @@ struct SettingsView: View {
                 }
             }
 
+            SettingsCard("Paste Formatting") {
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle(
+                        "Match capitalization to the text before the cursor",
+                        isOn: $appState.matchCapitalizationEnabled
+                    )
+
+                    Toggle(
+                        "Drop the final period in these apps",
+                        isOn: $appState.dropFinalPeriodEnabled
+                    )
+
+                    if appState.dropFinalPeriodEnabled {
+                        ForEach(appState.noFinalPeriodApplications) { application in
+                            HStack(spacing: 10) {
+                                Text(application.displayName)
+                                Spacer()
+                                Button("Remove") {
+                                    appState.removeNoFinalPeriodApplication(
+                                        bundleIdentifier: application.bundleIdentifier
+                                    )
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+
+                        Button("Add app…") {
+                            chooseNoFinalPeriodApplication()
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+            }
+
             SettingsCard("Test dictation") {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("Record a short sample with your current microphone and speech model without leaving Settings.")
@@ -775,6 +810,22 @@ struct SettingsView: View {
                     }
             }
         }
+    }
+
+    private func chooseNoFinalPeriodApplication() {
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.application]
+        guard panel.runModal() == .OK,
+              let url = panel.url,
+              let bundleIdentifier = Bundle(url: url)?.bundleIdentifier else {
+            return
+        }
+
+        appState.addNoFinalPeriodApplication(PasteTargetApplication(
+            bundleIdentifier: bundleIdentifier,
+            displayName: url.deletingPathExtension().lastPathComponent
+        ))
     }
 
     private var cleanupSection: some View {

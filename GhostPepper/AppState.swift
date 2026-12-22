@@ -62,6 +62,28 @@ class AppState: ObservableObject {
         }
     }
     @Published private(set) var alwaysAllowedPasteApplications: [PasteTargetApplication] = []
+    @Published var matchCapitalizationEnabled: Bool {
+        didSet {
+            cleanupSettingsDefaults.set(
+                matchCapitalizationEnabled,
+                forKey: Self.matchCapitalizationEnabledDefaultsKey
+            )
+        }
+    }
+    @Published var dropFinalPeriodEnabled: Bool {
+        didSet {
+            cleanupSettingsDefaults.set(
+                dropFinalPeriodEnabled,
+                forKey: Self.dropFinalPeriodEnabledDefaultsKey
+            )
+        }
+    }
+    @Published private(set) var noFinalPeriodApplications: [PasteTargetApplication] = []
+    /// The destination of the next paste and, when readable, the text around its cursor.
+    var pasteDestinationProvider: () -> (bundleIdentifier: String?, context: CursorContext?) = {
+        let locator = FocusedElementLocator()
+        return (locator.frontmostApplicationBundleIdentifier(), locator.cursorContext())
+    }
     @AppStorage("cleanupEnabled") var cleanupEnabled: Bool = true
     @AppStorage("transcriptionLabEnabled") var transcriptionLabEnabled: Bool = false
     @AppStorage("cleanupPrompt") var cleanupPrompt: String = TextCleaner.defaultPrompt
@@ -147,6 +169,9 @@ class AppState: ObservableObject {
     private static let postPasteLearningEnabledDefaultsKey = "postPasteLearningEnabled"
     private static let ignoreOtherSpeakersDefaultsKey = "ignoreOtherSpeakers"
     private static let alwaysAllowedPasteApplicationsDefaultsKey = "alwaysAllowedPasteApplications"
+    private static let matchCapitalizationEnabledDefaultsKey = "matchCapitalizationEnabled"
+    private static let dropFinalPeriodEnabledDefaultsKey = "dropFinalPeriodEnabled"
+    private static let noFinalPeriodApplicationsDefaultsKey = "noFinalPeriodApplications"
     private static let archivedRecordingSampleRate = 16_000.0
     private static let speechAnalyzerReloadPollIntervalNanoseconds: UInt64 = 10_000_000
     // History shows one decimal place, so shorter recordings render as 0.0s noise.
@@ -246,6 +271,16 @@ class AppState: ObservableObject {
         self.alwaysAllowedPasteApplications = Self.loadAlwaysAllowedPasteApplications(
             defaults: cleanupSettingsDefaults
         )
+        self.matchCapitalizationEnabled = cleanupSettingsDefaults.object(
+            forKey: Self.matchCapitalizationEnabledDefaultsKey
+        ) as? Bool ?? true
+        self.dropFinalPeriodEnabled = cleanupSettingsDefaults.object(
+            forKey: Self.dropFinalPeriodEnabledDefaultsKey
+        ) as? Bool ?? true
+        self.noFinalPeriodApplications = cleanupSettingsDefaults
+            .data(forKey: Self.noFinalPeriodApplicationsDefaultsKey)
+            .flatMap { try? JSONDecoder().decode([PasteTargetApplication].self, from: $0) }
+            ?? PasteFormatter.defaultNoFinalPeriodApplications
         self.transcriber = SpeechTranscriber(modelManager: self.modelManager)
         self.textCleaner = TextCleaner(
             cleanupManager: self.textCleanupManager,
@@ -710,13 +745,32 @@ class AppState: ObservableObject {
 
 
         if shouldPaste {
-            let pasteResult = textPaster.paste(text: finalText)
+            let pasteResult = textPaster.paste(text: formattedForPaste(finalText))
             if pasteResult == .copiedToClipboard {
                 showClipboardFallbackMessage()
             }
         }
 
         return true
+    }
+
+    func formattedForPaste(_ text: String) -> String {
+        let destination = pasteDestinationProvider()
+        let bundleIdentifier = destination.bundleIdentifier
+        let isTerminal = bundleIdentifier.map(PasteFormatter.terminalBundleIdentifiers.contains) ?? false
+        // The lowercasing checks only understand English.
+        let canMatchCapitalization = matchCapitalizationEnabled
+            && !isTerminal
+            && ["auto", "en"].contains(preferredLanguage)
+
+        return PasteFormatter.format(
+            text,
+            context: canMatchCapitalization ? destination.context : nil,
+            dropFinalPeriod: dropFinalPeriodEnabled && noFinalPeriodApplications.contains {
+                $0.bundleIdentifier == bundleIdentifier
+            },
+            preservedTerms: correctionStore.preferredTranscriptions
+        )
     }
 
     private func transcribedTextForRecording(
@@ -823,6 +877,24 @@ class AppState: ObservableObject {
     func removeAlwaysAllowedPasteApplication(bundleIdentifier: String) {
         alwaysAllowedPasteApplications.removeAll { $0.bundleIdentifier == bundleIdentifier }
         persistAlwaysAllowedPasteApplications()
+    }
+
+    func addNoFinalPeriodApplication(_ application: PasteTargetApplication) {
+        guard !noFinalPeriodApplications.contains(where: {
+            $0.bundleIdentifier == application.bundleIdentifier
+        }) else { return }
+        noFinalPeriodApplications.append(application)
+        persistNoFinalPeriodApplications()
+    }
+
+    func removeNoFinalPeriodApplication(bundleIdentifier: String) {
+        noFinalPeriodApplications.removeAll { $0.bundleIdentifier == bundleIdentifier }
+        persistNoFinalPeriodApplications()
+    }
+
+    private func persistNoFinalPeriodApplications() {
+        guard let data = try? JSONEncoder().encode(noFinalPeriodApplications) else { return }
+        cleanupSettingsDefaults.set(data, forKey: Self.noFinalPeriodApplicationsDefaultsKey)
     }
 
     private func alwaysAllowLastPasteTarget() {

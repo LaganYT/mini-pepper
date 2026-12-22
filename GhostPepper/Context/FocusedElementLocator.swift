@@ -321,6 +321,54 @@ final class FocusedElementLocator {
         return focusedElement(for: application.processIdentifier).flatMap(text(for:))
     }
 
+    /// Reads the text around the cursor in the focused field, or `nil` if the field doesn't expose it.
+    func cursorContext() -> CursorContext? {
+        guard PermissionChecker.checkAccessibility(),
+              let application = NSWorkspace.shared.frontmostApplication,
+              let element = focusedElement(for: application.processIdentifier) else {
+            return nil
+        }
+
+        // Don't let an unresponsive app hold up the paste.
+        AXUIElementSetMessagingTimeout(element, 0.25)
+
+        guard isObservedPasteTarget(element),
+              let value = directText(for: element),
+              let rangeValue = attributeValue(
+                named: kAXSelectedTextRangeAttribute as String,
+                of: element,
+                expectedTypeID: AXValueGetTypeID()
+              ) else {
+            return nil
+        }
+
+        var selection = CFRange()
+        guard AXValueGetValue(unsafeBitCast(rangeValue, to: AXValue.self), .cfRange, &selection) else {
+            return nil
+        }
+
+        let placeholder = attributeValue(named: kAXPlaceholderValueAttribute as String, of: element) as? String
+        return Self.cursorContext(
+            value: value == placeholder ? "" : value,
+            selection: value == placeholder ? CFRange() : selection
+        )
+    }
+
+    /// `selection` counts UTF-16 units, as accessibility ranges do.
+    static func cursorContext(value: String, selection: CFRange) -> CursorContext? {
+        let text = value as NSString
+        guard selection.location >= 0,
+              selection.length >= 0,
+              selection.location + selection.length <= text.length else {
+            return nil
+        }
+
+        return CursorContext(
+            textBefore: text.substring(to: selection.location),
+            textAfter: text.substring(from: selection.location + selection.length)
+        )
+    }
+
     private func focusedElement(for processID: pid_t) -> AXUIElement? {
         let applicationElement = AXUIElementCreateApplication(processID)
         var focusedElementValue: CFTypeRef?
