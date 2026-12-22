@@ -11,7 +11,7 @@
 	<key>CFBundleDisplayName</key>
 	<string>MiniPepper</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.1.0</string>
+	<string>1.2.0</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -24,7 +24,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>2</string>
+	<string>3</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
@@ -36,6 +36,6 @@
 	<key>SUEnableInstallerLauncherService</key>
 	<true/>
 	<key>SUPublicEDKey</key>
-	<string>aU72TC8lOwqKtnWlwAkT8z7LhIvB+LRnUNRNNw9DmDQ=</string>
+	<string>vyBj+S3eesXdcyH5PWB8o+3eYHkcI+A8H+YvT2uf15w=</string>
 </dict>
 </plist>
