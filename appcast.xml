@@ -3,5 +3,21 @@
   <channel>
     <title>MiniPepper</title>
     <link>https://github.com/LaganYT/mini-pepper</link>
+    <item>
+      <title>1.2.0</title>
+      <pubDate>Tue, 22 Dec 2026 17:28:02 -0600</pubDate>
+      <sparkle:version>3</sparkle:version>
+      <sparkle:shortVersionString>1.2.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <ul>
+          <li>The first letter now follows the text before your cursor. It stays as it is when the field can't be read, and in terminals.</li>
+          <li>No final period in Messages, Slack, Discord, WhatsApp, Telegram and Signal, or when you insert text into the middle of a sentence.</li>
+          <li>New Paste Formatting settings to turn these off or change the app list.</li>
+          <li>Updates are now signed with a new key.</li>
+        </ul>
+      ]]></description>
+      <enclosure url="https://github.com/LaganYT/mini-pepper/releases/download/v1.2.0/MiniPepper-1.2.0.dmg" type="application/octet-stream" sparkle:edSignature="Qs4O9RtWOqzQjAS7M0AdP9lQ0zg2i2q8VK6Wfo9MsGzluS4H7xlTq+lB3aux20gGlMETVRXHoAID8Agkca+SDA==" length="41012938" />
+    </item>
   </channel>
 </rss>
