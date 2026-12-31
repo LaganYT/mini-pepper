@@ -4,6 +4,23 @@
     <title>MiniPepper</title>
     <link>https://github.com/LaganYT/mini-pepper</link>
     <item>
+      <title>1.3.0</title>
+      <pubDate>Wed, 30 Dec 2026 23:16:35 -0600</pubDate>
+      <sparkle:version>4</sparkle:version>
+      <sparkle:shortVersionString>1.3.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <description><![CDATA[
+        <ul>
+          <li>Music that was playing resumes when you stop dictating.</li>
+          <li>Chat apps get casual punctuation. In English, sentences run together with commas.</li>
+          <li>Abbreviations like BRB and LOL are lowercase in chat apps and capitals elsewhere.</li>
+          <li>Better learning from your corrections, including ones made a while after pasting.</li>
+          <li>The "Drop the final period in these apps" setting is now "Use casual punctuation in these apps".</li>
+        </ul>
+      ]]></description>
+      <enclosure url="https://github.com/LaganYT/mini-pepper/releases/download/v1.3.0/MiniPepper-1.3.0.dmg" type="application/octet-stream" sparkle:edSignature="928Fjv+bUHtQuexkQlL2EiucbBtuedgOPa6NYM4A91XcbH+azN2NKKP4Y6KA9uztCyxT/7DLeu+2oWS29sBPBQ==" length="41039229" />
+    </item>
+    <item>
       <title>1.2.0</title>
       <pubDate>Tue, 22 Dec 2026 17:28:02 -0600</pubDate>
       <sparkle:version>3</sparkle:version>
