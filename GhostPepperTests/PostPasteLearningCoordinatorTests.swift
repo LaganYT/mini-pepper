@@ -4,9 +4,9 @@ import XCTest
 @MainActor
 final class PostPasteLearningCoordinatorTests: XCTestCase {
     func testCoordinatorStartsPollingImmediatelyAfterPaste() async throws {
-        XCTAssertEqual(PostPasteLearningCoordinator.observationWindow, 15)
-        XCTAssertEqual(PostPasteLearningCoordinator.pollInterval, 1)
-        XCTAssertEqual(PostPasteLearningCoordinator.quiescencePeriod, 2)
+        XCTAssertEqual(PostPasteLearningCoordinator.observationWindow, 60)
+        XCTAssertEqual(PostPasteLearningCoordinator.pollInterval, 0.5)
+        XCTAssertEqual(PostPasteLearningCoordinator.quiescencePeriod, 5)
 
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defaults.removePersistentDomain(forName: #function)
@@ -78,7 +78,7 @@ final class PostPasteLearningCoordinatorTests: XCTestCase {
                     return nil
                 }
 
-                let text = observations.removeFirst()
+                let text = observations.next()
                 return PostPasteLearningObservation(
                     text: text
                 )
@@ -86,7 +86,7 @@ final class PostPasteLearningCoordinatorTests: XCTestCase {
         )
 
         coordinator.handlePaste(samplePasteSession())
-        await runScheduledCalls(&scheduledCalls, count: 3)
+        await runScheduledCalls(&scheduledCalls, count: 11)
         await waitUntil {
             correctionStore.commonlyMisheard == [MisheardReplacement(wrong: "just see", right: "Jesse")]
         }
@@ -155,7 +155,7 @@ final class PostPasteLearningCoordinatorTests: XCTestCase {
             correctionStore: correctionStore,
             scheduler: { delay, work in scheduledCalls.append((delay, work)) },
             revisit: { _ in
-                let text = observations.removeFirst()
+                let text = observations.next()
                 return PostPasteLearningObservation(
                     text: text
                 )
@@ -163,7 +163,7 @@ final class PostPasteLearningCoordinatorTests: XCTestCase {
         )
 
         coordinator.handlePaste(samplePasteSession())
-        await runScheduledCalls(&scheduledCalls, count: 3)
+        await runScheduledCalls(&scheduledCalls, count: 11)
         await Task.yield()
 
         XCTAssertTrue(correctionStore.commonlyMisheard.isEmpty)
@@ -185,7 +185,7 @@ final class PostPasteLearningCoordinatorTests: XCTestCase {
             correctionStore: correctionStore,
             scheduler: { delay, work in scheduledCalls.append((delay, work)) },
             revisit: { _ in
-                let text = observations.removeFirst()
+                let text = observations.next()
                 return PostPasteLearningObservation(
                     text: text
                 )
@@ -196,7 +196,7 @@ final class PostPasteLearningCoordinatorTests: XCTestCase {
             pastedText: "please email just see vincent tomorrow",
             focusedElementText: "please email just see vincent tomorrow"
         ))
-        await runScheduledCalls(&scheduledCalls, count: 3)
+        await runScheduledCalls(&scheduledCalls, count: 11)
         await Task.yield()
 
         XCTAssertTrue(correctionStore.commonlyMisheard.isEmpty)
@@ -218,7 +218,7 @@ final class PostPasteLearningCoordinatorTests: XCTestCase {
             correctionStore: correctionStore,
             scheduler: { delay, work in scheduledCalls.append((delay, work)) },
             revisit: { _ in
-                let text = observations.removeFirst()
+                let text = observations.next()
                 return PostPasteLearningObservation(text: text)
             }
         )
@@ -227,7 +227,7 @@ final class PostPasteLearningCoordinatorTests: XCTestCase {
             pastedText: "like? approved it",
             focusedElementText: "like? approved it"
         ))
-        await runScheduledCalls(&scheduledCalls, count: 3)
+        await runScheduledCalls(&scheduledCalls, count: 11)
         await waitUntil(timeout: 0.2) {
             !correctionStore.commonlyMisheard.isEmpty
         }
@@ -236,23 +236,23 @@ final class PostPasteLearningCoordinatorTests: XCTestCase {
     }
 
     func testInferredReplacementIgnoresPunctuationOnlyChanges() {
-        let replacement = PostPasteLearningCoordinator.inferredReplacement(
+        let replacements = PostPasteLearningCoordinator.inferredReplacements(
             from: "like? approved it",
             to: "like approved it",
             constrainedTo: "like? approved it"
         )
 
-        XCTAssertNil(replacement)
+        XCTAssertEqual(replacements, [])
     }
 
     func testInferredReplacementKeepsCaseChangesInsideCandidateReplacement() {
-        let replacement = PostPasteLearningCoordinator.inferredReplacement(
+        let replacements = PostPasteLearningCoordinator.inferredReplacements(
             from: "please email just see vincent tomorrow",
             to: "please email Jesse Vincent tomorrow",
             constrainedTo: "please email just see vincent tomorrow"
         )
 
-        XCTAssertNil(replacement)
+        XCTAssertEqual(replacements, [])
     }
 
     func testCoordinatorNotifiesWhenItLearnsCorrection() async throws {
@@ -272,7 +272,7 @@ final class PostPasteLearningCoordinatorTests: XCTestCase {
             correctionStore: correctionStore,
             scheduler: { delay, work in scheduledCalls.append((delay, work)) },
             revisit: { _ in
-                let text = observations.removeFirst()
+                let text = observations.next()
                 return PostPasteLearningObservation(
                     text: text
                 )
@@ -283,7 +283,7 @@ final class PostPasteLearningCoordinatorTests: XCTestCase {
         }
 
         coordinator.handlePaste(samplePasteSession())
-        await runScheduledCalls(&scheduledCalls, count: 3)
+        await runScheduledCalls(&scheduledCalls, count: 11)
         await waitUntil { learnedReplacement == MisheardReplacement(wrong: "just see", right: "Jesse") }
 
         XCTAssertEqual(learnedReplacement, MisheardReplacement(wrong: "just see", right: "Jesse"))
@@ -309,13 +309,13 @@ final class PostPasteLearningCoordinatorTests: XCTestCase {
                     return nil
                 }
 
-                return observations.removeFirst()
+                return observations.next()
             }
         )
 
         coordinator.handlePaste(samplePasteSession(focusedElementText: nil))
 
-        await runScheduledCalls(&scheduledCalls, count: 5)
+        await runScheduledCalls(&scheduledCalls, count: 13)
         await waitUntil {
             correctionStore.commonlyMisheard == [MisheardReplacement(wrong: "just see", right: "Jesse")]
         }
@@ -323,6 +323,45 @@ final class PostPasteLearningCoordinatorTests: XCTestCase {
         XCTAssertEqual(
             correctionStore.commonlyMisheard,
             [MisheardReplacement(wrong: "just see", right: "Jesse")]
+        )
+    }
+
+    /// Waiting well past the old two second limit, fixing two words, then sending must still learn both.
+    func testLearnsLateFixesAfterTheMessageIsSent() async throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
+        defaults.removePersistentDomain(forName: #function)
+        let correctionStore = CorrectionStore(defaults: defaults)
+        var scheduledCalls: [(TimeInterval, () -> Void)] = []
+        let pasted = "ask jon about the roll tonight"
+        var observations = Array(repeating: pasted, count: 20) + [
+            "ask jon about the  tonight",
+            "ask John about the roles tonight",
+            "Message #general"
+        ]
+        let coordinator = PostPasteLearningCoordinator(
+            correctionStore: correctionStore,
+            scheduler: { delay, work in scheduledCalls.append((delay, work)) },
+            revisit: { _ in PostPasteLearningObservation(text: observations.next()) }
+        )
+
+        coordinator.handlePaste(samplePasteSession(pastedText: pasted, focusedElementText: ""))
+        await runScheduledCalls(&scheduledCalls, count: 24)
+        await waitUntil { correctionStore.commonlyMisheard.count == 2 }
+
+        XCTAssertEqual(correctionStore.commonlyMisheard, [
+            MisheardReplacement(wrong: "jon", right: "John"),
+            MisheardReplacement(wrong: "roll", right: "roles")
+        ])
+    }
+
+    func testInferredReplacementsForASingleWordNeedASimilarSpelling() {
+        XCTAssertEqual(
+            PostPasteLearningCoordinator.inferredReplacements(from: "Roll.", to: "Roles.", constrainedTo: "Roll."),
+            [MisheardReplacement(wrong: "Roll", right: "Roles")]
+        )
+        XCTAssertEqual(
+            PostPasteLearningCoordinator.inferredReplacements(from: "yes", to: "tomorrow", constrainedTo: "yes"),
+            []
         )
     }
 
@@ -375,5 +414,18 @@ final class PostPasteLearningCoordinatorTests: XCTestCase {
         XCTAssertFalse(scheduledCalls.isEmpty)
         scheduledCalls.removeFirst().1()
         await Task.yield()
+    }
+}
+
+private extension Array where Element == String {
+    /// Returns the entries in order, then keeps returning the last one.
+    mutating func next() -> String {
+        count > 1 ? removeFirst() : self[0]
+    }
+}
+
+private extension Array where Element == PostPasteLearningObservation? {
+    mutating func next() -> PostPasteLearningObservation? {
+        count > 1 ? removeFirst() : self[0]
     }
 }

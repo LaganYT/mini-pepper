@@ -32,12 +32,14 @@ enum PasteFormatter {
 
     /// - Parameters:
     ///   - context: Text around the cursor, or `nil` to leave capitalization alone.
-    ///   - dropFinalPeriod: Whether the destination app is one where messages end without a period.
+    ///   - isChat: Whether the destination is a chat app, where punctuation is lighter and abbreviations are lowercase.
+    ///   - appliesEnglishRules: Off where sentence joining and abbreviations should not apply, such as terminals.
     ///   - preservedTerms: Terms whose capitalization must never change.
     static func format(
         _ text: String,
         context: CursorContext?,
-        dropFinalPeriod: Bool,
+        isChat: Bool,
+        appliesEnglishRules: Bool = true,
         preservedTerms: [String] = [],
         isOrdinaryWord: (String) -> Bool = PasteFormatter.isOrdinaryWord,
         isName: (String) -> Bool = PasteFormatter.startsWithName
@@ -60,8 +62,25 @@ enum PasteFormatter {
             }
         }
 
-        if dropFinalPeriod || context.map({ continuesSentence($0.textAfter) }) == true {
+        if isChat {
+            result = lighteningPunctuation(of: result)
+            if appliesEnglishRules {
+                result = joiningSentences(
+                    in: result,
+                    preservedTerms: preservedTerms,
+                    isOrdinaryWord: isOrdinaryWord,
+                    isName: isName
+                )
+            }
+        }
+
+        if isChat || context.map({ continuesSentence($0.textAfter) }) == true {
             result = removingFinalPeriod(from: result)
+        }
+
+        // Last, so that sentence capitalization cannot turn "brb" into "Brb".
+        if appliesEnglishRules {
+            result = recasingAbbreviations(in: result, lowercase: isChat, preservedTerms: preservedTerms)
         }
 
         return result
@@ -143,6 +162,93 @@ enum PasteFormatter {
         }
 
         return first.lowercased() + text.dropFirst()
+    }
+
+    /// Abbreviations that are not also ordinary words, so recasing them is safe.
+    private static let chatAbbreviations = [
+        "afaik", "afk", "asap", "brb", "btw", "fyi", "gg", "gtg", "hbu", "idc", "idk", "iirc", "ikr",
+        "imho", "imo", "irl", "istg", "lmao", "lmk", "lol", "ngl", "nvm", "omg", "omw", "rofl", "smh",
+        "tbh", "ttyl", "wtf", "wyd"
+    ]
+
+    /// Drops the commas and semicolons a casual message would leave out.
+    private static func lighteningPunctuation(of text: String) -> String {
+        let optionalCommas = [
+            // After an opening word: "Hey, are you there?"
+            #"(?i)(^|[.?!]\s+)(hey|hi|hello|yo|okay|ok|so|well|yeah|yes|yep|no|nah|oh|actually|also|anyway|honestly|alright|sure|bro|bruh|dude|man), "#: "$1$2 ",
+            // Before a joining word: "food, then"
+            #"(?i), (?=(and|but|so|or|then|because|though|too|lol|lmao|tbh|ngl)\b)"#: " ",
+            "; ": " "
+        ]
+
+        return optionalCommas.reduce(text) { result, rule in
+            result.replacingOccurrences(of: rule.key, with: rule.value, options: .regularExpression)
+        }
+    }
+
+    /// Runs chat sentences together with commas: "go to bed. You're late" becomes "go to bed, you're late".
+    private static func joiningSentences(
+        in text: String,
+        preservedTerms: [String],
+        isOrdinaryWord: (String) -> Bool,
+        isName: (String) -> Bool
+    ) -> String {
+        // The lookbehinds keep the periods of abbreviations, initials, ellipses and list numbers.
+        let pattern = #"(?<!\.)(?<!\b\p{L})(?<!\b(?i:mr|mrs|ms|dr|st|vs|jr|etc))(?<!(?m:^)\d{1,2})\. +(?=\p{Lu})"#
+        guard let expression = try? NSRegularExpression(pattern: pattern) else { return text }
+
+        var result = text
+        let matches = expression.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        for match in matches.reversed() {
+            guard let range = Range(match.range, in: result) else { continue }
+
+            let next = lowercasingFirstWord(
+                of: String(result[range.upperBound...]),
+                preservedTerms: preservedTerms,
+                isOrdinaryWord: isOrdinaryWord,
+                isName: isName
+            )
+            // No comma before a joining word, matching the rest of the casual style.
+            let startsWithJoiner = ["and", "but", "so", "or", "then", "because"]
+                .contains(String(firstWord(of: next)).lowercased())
+            result = result[..<range.lowerBound] + (startsWithJoiner ? " " : ", ") + next
+        }
+
+        return result
+    }
+
+    /// Also joins abbreviations that were transcribed letter by letter, such as "B.R.B." or "B R B".
+    private static func recasingAbbreviations(
+        in text: String,
+        lowercase: Bool,
+        preservedTerms: [String]
+    ) -> String {
+        var result = text
+
+        for abbreviation in chatAbbreviations
+        where !preservedTerms.contains(where: { $0.caseInsensitiveCompare(abbreviation) == .orderedSame }) {
+            let letters = abbreviation.map(String.init)
+            let dotted = letters.map { $0 + #"\."# }.joined(separator: " ?")
+            let spaced = letters.joined(separator: " ")
+            // The lookarounds leave web addresses, paths and handles alone.
+            let pattern = #"(?i)(?<![\w/.@#-])(?:"# + dotted + "|(?:" + spaced + "|" + abbreviation
+                + #")(?![\w/@-]|\.\w))"#
+            guard let expression = try? NSRegularExpression(pattern: pattern) else { continue }
+
+            let replacement = lowercase ? abbreviation : abbreviation.uppercased()
+            let matches = expression.matches(in: result, range: NSRange(result.startIndex..., in: result))
+            for match in matches.reversed() {
+                guard let range = Range(match.range, in: result) else { continue }
+
+                // A dotted form's last period may also be the end of the sentence.
+                let rest = result[range.upperBound...]
+                let endsSentence = result[range].hasSuffix(".")
+                    && rest.first == " " && rest.dropFirst().first?.isUppercase == true
+                result.replaceSubrange(range, with: replacement + (endsSentence ? "." : ""))
+            }
+        }
+
+        return result
     }
 
     private static func removingFinalPeriod(from text: String) -> String {

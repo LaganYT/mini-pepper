@@ -717,7 +717,7 @@ struct SettingsView: View {
                     )
 
                     Toggle(
-                        "Drop the final period in these apps",
+                        "Use casual punctuation in these apps",
                         isOn: $appState.dropFinalPeriodEnabled
                     )
 

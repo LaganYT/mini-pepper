@@ -759,17 +759,18 @@ class AppState: ObservableObject {
         let destination = pasteDestinationProvider()
         let bundleIdentifier = destination.bundleIdentifier
         let isTerminal = bundleIdentifier.map(PasteFormatter.terminalBundleIdentifiers.contains) ?? false
-        // The lowercasing checks only understand English.
-        let canMatchCapitalization = matchCapitalizationEnabled
-            && !isTerminal
-            && ["auto", "en"].contains(preferredLanguage)
+        // The lowercasing checks and casual style rules only understand English.
+        let isEnglish = ["auto", "en"].contains(preferredLanguage)
+        let canMatchCapitalization = matchCapitalizationEnabled && !isTerminal && isEnglish
+        let isChat = dropFinalPeriodEnabled && noFinalPeriodApplications.contains {
+            $0.bundleIdentifier == bundleIdentifier
+        }
 
         return PasteFormatter.format(
             text,
             context: canMatchCapitalization ? destination.context : nil,
-            dropFinalPeriod: dropFinalPeriodEnabled && noFinalPeriodApplications.contains {
-                $0.bundleIdentifier == bundleIdentifier
-            },
+            isChat: isChat,
+            appliesEnglishRules: isEnglish && !isTerminal,
             preservedTerms: correctionStore.preferredTranscriptions
         )
     }

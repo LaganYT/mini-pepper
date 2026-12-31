@@ -9,12 +9,16 @@ final class PostPasteLearningCoordinator {
     typealias Scheduler = @Sendable (TimeInterval, @escaping @Sendable () -> Void) -> Void
     typealias Revisit = @Sendable (PasteSession) async -> PostPasteLearningObservation?
 
-    static let observationWindow: TimeInterval = 15
-    static let pollInterval: TimeInterval = 1
-    static let quiescencePeriod: TimeInterval = 2
+    static let observationWindow: TimeInterval = 60
+    static let pollInterval: TimeInterval = 0.5
+    /// How long an edited field has to stay unchanged before the edit counts as finished.
+    static let quiescencePeriod: TimeInterval = 5
     private static let maximumReplacementWordCount = 2
+    private static let maximumReplacementsPerPaste = 3
     private static let maximumPollCount = Int(observationWindow / pollInterval) + 1
     private static let requiredStablePollCount = Int(quiescencePeriod / pollInterval)
+    /// Polls in a row without the edited text, after which it was probably sent or left behind.
+    private static let maximumMissedPollCount = 2
 
     var learningEnabled: Bool
     var onLearnedCorrection: ((MisheardReplacement) -> Void)?
@@ -45,14 +49,19 @@ final class PostPasteLearningCoordinator {
 
         schedulePoll(
             for: session,
-            progress: LearningProgress(
-                baselineText: Self.normalizedText(session.focusedElementText),
-                latestObservedText: nil,
-                stablePollCount: 0,
-                completedPollCount: 0
-            ),
+            progress: LearningProgress(baselineText: Self.baseline(session.focusedElementText, for: session)),
             delay: 0
         )
+    }
+
+    /// A field only becomes the baseline once the paste shows up in it. Some apps update it late.
+    private static func baseline(_ text: String?, for session: PasteSession) -> String? {
+        guard let text = normalizedText(text),
+              containsWordSequence(cores(in: session.pastedText), in: cores(in: text)) else {
+            return nil
+        }
+
+        return text
     }
 
     private func schedulePoll(for session: PasteSession, progress: LearningProgress, delay: TimeInterval) {
@@ -70,25 +79,32 @@ final class PostPasteLearningCoordinator {
 
         var nextProgress = progress
         nextProgress.completedPollCount += 1
+        let observedText = Self.normalizedText(await revisit(session)?.text)
 
-        if let observation = await revisit(session),
-           let observedText = Self.normalizedText(observation.text) {
-            if nextProgress.baselineText == nil {
-                nextProgress.baselineText = observedText
-                nextProgress.latestObservedText = observedText
-            } else if !Self.stringsMatch(observedText, nextProgress.latestObservedText ?? "") {
-                nextProgress.latestObservedText = observedText
-                nextProgress.stablePollCount = 0
-            } else if nextProgress.latestObservedText != nil {
-                nextProgress.stablePollCount += 1
+        if let baselineText = nextProgress.baselineText {
+            // Sending the message empties the field or swaps in a placeholder. Keep the last edit instead.
+            if let observedText, Self.isEdit(of: baselineText, observedText) {
+                nextProgress.missedPollCount = 0
+                if observedText == nextProgress.latestText {
+                    nextProgress.stablePollCount += 1
+                } else {
+                    nextProgress.latestText = observedText
+                    nextProgress.stablePollCount = 0
+                }
+            } else {
+                nextProgress.missedPollCount += 1
             }
         } else {
+            nextProgress.baselineText = Self.baseline(observedText, for: session)
         }
 
         if let baselineText = nextProgress.baselineText,
-           let observedText = nextProgress.latestObservedText,
-           nextProgress.stablePollCount >= Self.requiredStablePollCount {
-            await learn(from: baselineText, to: observedText, pastedText: session.pastedText)
+           let latestText = nextProgress.latestText,
+           latestText != baselineText,
+           nextProgress.stablePollCount >= Self.requiredStablePollCount
+            || nextProgress.missedPollCount >= Self.maximumMissedPollCount
+            || nextProgress.completedPollCount >= Self.maximumPollCount {
+            await learn(from: baselineText, to: latestText, pastedText: session.pastedText)
             return
         }
 
@@ -100,24 +116,16 @@ final class PostPasteLearningCoordinator {
     }
 
     private func learn(from baselineText: String, to observedText: String, pastedText: String) async {
-        guard let replacement = Self.inferredReplacement(
+        let replacements = Self.inferredReplacements(
             from: baselineText,
             to: observedText,
             constrainedTo: pastedText
-        ) else {
-            return
-        }
-
-        guard learningEnabled else {
-            return
-        }
+        )
 
         await MainActor.run {
-            guard self.learningEnabled else {
-                return
+            for replacement in replacements where self.learningEnabled {
+                self.store(replacement)
             }
-
-            self.store(replacement)
         }
     }
 
@@ -126,86 +134,97 @@ final class PostPasteLearningCoordinator {
         onLearnedCorrection?(replacement)
     }
 
-    static func inferredReplacement(
+    /// The words the user retyped, such as two separate names fixed in one sentence.
+    static func inferredReplacements(
         from original: String,
         to observed: String,
         constrainedTo pastedText: String
-    ) -> MisheardReplacement? {
-        let trimmedOriginal = original.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedObserved = observed.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedOriginal.isEmpty,
-              !trimmedObserved.isEmpty,
-              trimmedOriginal.caseInsensitiveCompare(trimmedObserved) != .orderedSame else {
-            return nil
+    ) -> [MisheardReplacement] {
+        let originalWords = cores(in: original)
+        let observedWords = cores(in: observed)
+        let difference = observedWords.difference(from: originalWords)
+        let removed = Set(difference.removals.map(offset))
+        let inserted = Set(difference.insertions.map(offset))
+        let unchangedCount = originalWords.count - removed.count
+        let pastedWords = cores(in: pastedText)
+
+        var replacements: [MisheardReplacement] = []
+        var originalIndex = 0
+        var observedIndex = 0
+        while originalIndex < originalWords.count || observedIndex < observedWords.count {
+            var wrong: [String] = []
+            var right: [String] = []
+            while removed.contains(originalIndex) {
+                wrong.append(originalWords[originalIndex])
+                originalIndex += 1
+            }
+            while inserted.contains(observedIndex) {
+                right.append(observedWords[observedIndex])
+                observedIndex += 1
+            }
+
+            if wrong.isEmpty && right.isEmpty {
+                originalIndex += 1
+                observedIndex += 1
+                continue
+            }
+
+            let replacement = MisheardReplacement(
+                wrong: wrong.joined(separator: " "),
+                right: right.joined(separator: " ")
+            )
+            if (1...maximumReplacementWordCount).contains(wrong.count),
+               (1...maximumReplacementWordCount).contains(right.count),
+               replacement.wrong.caseInsensitiveCompare(replacement.right) != .orderedSame,
+               containsWordSequence(wrong, in: pastedWords),
+               // With no surrounding words to anchor it, only a similar spelling counts as a fix.
+               unchangedCount > 0 || spellingSimilarity(replacement.wrong, replacement.right) >= 0.5 {
+                replacements.append(replacement)
+            }
         }
 
-        let originalWords = words(in: trimmedOriginal)
-        let observedWords = words(in: trimmedObserved)
-        let sharedPrefixCount = sharedPrefixLength(between: originalWords, and: observedWords)
-        let sharedSuffixCount = sharedSuffixLength(
-            between: originalWords,
-            and: observedWords,
-            excludingPrefix: sharedPrefixCount
-        )
-
-        guard sharedPrefixCount > 0 || sharedSuffixCount > 0 else {
-            return nil
+        // Keeping less than half of the text is a rewrite, not a set of fixes.
+        guard unchangedCount == 0 || unchangedCount * 2 >= originalWords.count,
+              replacements.count <= maximumReplacementsPerPaste else {
+            return []
         }
 
-        let originalEndIndex = originalWords.count - sharedSuffixCount
-        let observedEndIndex = observedWords.count - sharedSuffixCount
-        let wrong = originalWords[sharedPrefixCount..<originalEndIndex].joined(separator: " ")
-        let right = observedWords[sharedPrefixCount..<observedEndIndex].joined(separator: " ")
-
-        guard !wrong.isEmpty,
-              !right.isEmpty,
-              !stringsDifferOnlyByPunctuation(wrong, right),
-              wordCount(in: wrong) <= maximumReplacementWordCount,
-              wordCount(in: right) <= maximumReplacementWordCount,
-              containsWordSequence(wrong, in: pastedText) else {
-            return nil
-        }
-
-        return MisheardReplacement(wrong: wrong, right: right)
+        return replacements
     }
 
-    private static func sharedPrefixLength(between lhs: [String], and rhs: [String]) -> Int {
-        let limit = min(lhs.count, rhs.count)
-        var index = 0
-        while index < limit && unchangedBoundaryWordsMatch(lhs[index], rhs[index]) {
-            index += 1
+    /// Whether `observed` is still the baseline text, possibly part way through a fix.
+    private static func isEdit(of baseline: String, _ observed: String) -> Bool {
+        let original = cores(in: baseline)
+        let current = cores(in: observed)
+        let unchangedCount = original.count - current.difference(from: original).removals.count
+
+        if unchangedCount == 0 {
+            return original.count <= maximumReplacementWordCount
+                && current.count <= maximumReplacementWordCount
+                && spellingSimilarity(baseline, observed) >= 0.5
         }
-        return index
+
+        return unchangedCount * 2 >= original.count
+            && abs(current.count - original.count) <= maximumReplacementWordCount * maximumReplacementsPerPaste
     }
 
-    private static func sharedSuffixLength(
-        between lhs: [String],
-        and rhs: [String],
-        excludingPrefix prefixLength: Int
-    ) -> Int {
-        let limit = min(lhs.count, rhs.count) - prefixLength
-        guard limit > 0 else {
+    private static func offset(_ change: CollectionDifference<String>.Change) -> Int {
+        switch change {
+        case .insert(let offset, _, _), .remove(let offset, _, _):
+            return offset
+        }
+    }
+
+    /// From 0 to 1: the share of characters the two have in common, in order.
+    private static func spellingSimilarity(_ lhs: String, _ rhs: String) -> Double {
+        let left = Array(lhs.lowercased())
+        let right = Array(rhs.lowercased())
+        let longest = max(left.count, right.count)
+        guard longest > 0 else {
             return 0
         }
 
-        var count = 0
-        while count < limit &&
-                unchangedBoundaryWordsMatch(lhs[lhs.count - count - 1], rhs[rhs.count - count - 1]) {
-            count += 1
-        }
-        return count
-    }
-
-    private static func unchangedBoundaryWordsMatch(_ lhs: String, _ rhs: String) -> Bool {
-        lhs == rhs
-    }
-
-    private static func stringsMatch(_ lhs: String, _ rhs: String) -> Bool {
-        lhs.caseInsensitiveCompare(rhs) == .orderedSame
-    }
-
-    private static func stringsDifferOnlyByPunctuation(_ lhs: String, _ rhs: String) -> Bool {
-        normalizedComparisonText(lhs) == normalizedComparisonText(rhs)
+        return Double(left.count - right.difference(from: left).removals.count) / Double(longest)
     }
 
     private static func normalizedText(_ text: String?) -> String? {
@@ -217,57 +236,32 @@ final class PostPasteLearningCoordinator {
         return text
     }
 
-    private static func words(in text: String) -> [String] {
-        text.split(whereSeparator: \.isWhitespace).map(String.init)
+    /// Words without their surrounding punctuation, so that fixing "roll." teaches "roll".
+    private static func cores(in text: String) -> [String] {
+        text.split(whereSeparator: \.isWhitespace)
+            .map { $0.trimmingCharacters(in: .punctuationCharacters) }
+            .filter { !$0.isEmpty }
     }
 
-    private static func normalizedComparisonText(_ text: String) -> String {
-        let scalars = text.unicodeScalars.map { scalar -> Character in
-            if CharacterSet.alphanumerics.contains(scalar) {
-                return Character(scalar)
-            }
-
-            if CharacterSet.whitespacesAndNewlines.contains(scalar) {
-                return " "
-            }
-
-            return " "
-        }
-
-        return String(scalars)
-            .split(whereSeparator: \.isWhitespace)
-            .joined(separator: " ")
-            .lowercased()
-    }
-
-    private static func wordCount(in text: String) -> Int {
-        words(in: text).count
-    }
-
-    private static func containsWordSequence(_ needle: String, in haystack: String) -> Bool {
-        let needleWords = words(in: needle)
-        let haystackWords = words(in: haystack)
-        guard !needleWords.isEmpty, needleWords.count <= haystackWords.count else {
+    private static func containsWordSequence(_ needle: [String], in haystack: [String]) -> Bool {
+        guard !needle.isEmpty, needle.count <= haystack.count else {
             return false
         }
 
-        let lastStartIndex = haystackWords.count - needleWords.count
-        for startIndex in 0...lastStartIndex {
-            let candidate = Array(haystackWords[startIndex..<(startIndex + needleWords.count)])
-            if zip(candidate, needleWords).allSatisfy(stringsMatch) {
-                return true
+        return (0...(haystack.count - needle.count)).contains { start in
+            zip(haystack[start...], needle).allSatisfy {
+                $0.caseInsensitiveCompare($1) == .orderedSame
             }
         }
-
-        return false
     }
 }
 
 private struct LearningProgress: Sendable {
     var baselineText: String?
-    var latestObservedText: String?
-    var stablePollCount: Int
-    var completedPollCount: Int
+    var latestText: String?
+    var stablePollCount = 0
+    var missedPollCount = 0
+    var completedPollCount = 0
 }
 
 enum PostPasteLearningObservationProvider {
