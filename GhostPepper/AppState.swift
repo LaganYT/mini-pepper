@@ -609,6 +609,7 @@ class AppState: ObservableObject {
             status = .recording
         } catch {
             recordingOCRPrefetch.cancel()
+            mediaPlaybackController.resumeIfPaused()
             releasePipeline(owner: .liveRecording)
             errorMessage = "Failed to start recording: \(error.localizedDescription)"
             status = .error

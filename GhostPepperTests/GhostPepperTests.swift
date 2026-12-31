@@ -101,6 +101,51 @@ private final class AsyncTestGate {
 }
 
 @MainActor
+final class MediaPlaybackControllerTests: XCTestCase {
+    func testResumesMediaThatWasPlaying() async {
+        var commands: [MediaPlaybackController.Command] = []
+        let controller = MediaPlaybackController(
+            enabled: { true },
+            isPlaying: { true },
+            send: { commands.append($0) }
+        )
+
+        controller.pauseIfPlaying()
+        await controller.resumeIfPaused()?.value
+
+        XCTAssertEqual(commands, [.pause, .play])
+    }
+
+    func testDoesNotStartMediaThatWasNotPlaying() async {
+        var commands: [MediaPlaybackController.Command] = []
+        let controller = MediaPlaybackController(
+            enabled: { true },
+            isPlaying: { false },
+            send: { commands.append($0) }
+        )
+
+        controller.pauseIfPlaying()
+        await controller.resumeIfPaused()?.value
+
+        XCTAssertEqual(commands, [.pause])
+    }
+
+    func testLeavesMediaAloneWhenDisabled() async {
+        var commands: [MediaPlaybackController.Command] = []
+        let controller = MediaPlaybackController(
+            enabled: { false },
+            isPlaying: { true },
+            send: { commands.append($0) }
+        )
+
+        controller.pauseIfPlaying()
+        await controller.resumeIfPaused()?.value
+
+        XCTAssertEqual(commands, [])
+    }
+}
+
+@MainActor
 final class GhostPepperTests: XCTestCase {
     private var defaultBindings: [ChordAction: KeyChord] = [:]
 
